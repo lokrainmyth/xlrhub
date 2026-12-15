@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dreamer · LO.KRAIN · XLR HUB</title>
+  <link rel="stylesheet" href="src/styles.css?v=track-sketches">
+  <script type="module" src="src/app.js?v=dreamer-sketches-v5"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><span class="screw" aria-hidden="true"></span>XLR HUB</div>
+      <span>MODERN OLD MUSIC</span>
+      <span class="screw" aria-hidden="true"></span>
+    </header>
+    <div class="front-panel">
+      <section class="deck" aria-label="Album and track">
+        <div class="album">
+          <div class="artist">LO.KRAIN</div>
+          <h1>Dreamer</h1>
+          <img class="album-cover" src="songs/cover.jpg" alt="Dreamer album cover" width="128" height="128">
+        </div>
+        <div class="glass">
+          <div id="bootScreen" class="boot-screen" aria-hidden="true" hidden></div>
+          <canvas hidden id="art" width="300" height="300" role="img" aria-label="Track illustration rendered on a pixel display"></canvas>
+        </div>
+        <div class="track">
+          <div class="track-display">
+            <div class="track-readout">
+              <span id="trackNumber">01 / 05</span>
+              <h2 id="trackTitle">Life is a dream</h2>
+              <p id="status" role="status">Press Power</p>
+            </div>
+            <div class="creators-readout">
+              <div class="readout-idle" aria-hidden="true">
+                <canvas id="sailboatDisplay"></canvas>
+                <svg id="readoutSketch" viewBox="0 0 64 64" focusable="false"><path/></svg>
+              </div>
+              <section id="creatorsDisplay" aria-labelledby="creators" hidden>
+                <dl class="album-credits-list" id="albumCreditsList"></dl>
+              </section>
+              <section id="lyricsDisplay" aria-labelledby="lyrics" hidden>
+                <div class="lyrics-lines" id="lyricsText"></div>
+              </section>
+            </div>
+          </div>
+          <div class="keys" aria-label="Playback controls">
+            <button id="power" type="button" aria-label="Power" aria-pressed="false">
+              <span class="power-symbol" aria-hidden="true"></span>
+            </button>
+            <button id="play" class="play" disabled>PLAY</button>
+            <button id="stop">STOP</button>
+            <button id="repeat" type="button" aria-label="Repeat track" aria-pressed="false" disabled title="Repeat track">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/>
+              </svg>
+            </button>
+            <button id="prev" aria-label="Previous track" disabled>PREV</button>
+            <button id="next" aria-label="Next track">NEXT</button>
+            <button id="reset">RESET MIX</button>
+            <button id="lyrics" type="button" aria-pressed="false" aria-controls="lyricsDisplay">Lyrics</button>
+            <button id="creators" type="button" aria-pressed="false" aria-controls="creatorsDisplay">Creators</button>
+          </div>
+          <label class="master">MASTER <span class="slider-slot master-slot"><input id="master" type="range" min="0" max="100" value="80"></span></label>
+        </div>
+      </section>
+      <section class="transport" aria-label="Playback mechanism">
+        <div class="lamp-controls">
+          <button id="lampSwitch" type="button" aria-label="Console lamp" aria-pressed="false">
+            <span class="lamp-indicator" aria-hidden="true"></span>
+          </button>
+          <button id="concertSwitch" type="button" data-mode="pop-in" aria-label="Concert Mode" aria-pressed="false">
+            <span class="concert-indicator" aria-hidden="true"></span>
+          </button>
+          <span class="panel-lamp" aria-hidden="true"></span>
+        </div>
+        <button type="button" class="ambient-key" data-mode="ambient" aria-pressed="false">
+          <span class="ambient-glass" aria-hidden="true">
+            <img src="src/ambient-cartography.webp" alt="" width="343" height="343" draggable="false">
+          </span>
+          <span class="ambient-label">AMBIENT MODE</span>
+        </button>
+        <div class="wheel-block">
+          <div id="jog" role="slider" tabindex="0" aria-label="Playback position" aria-valuemin="0"
+            aria-valuemax="0" aria-valuenow="0" aria-disabled="true" title="Turn the wheel to scrub through the track">
+            <span class="jog-disc" aria-hidden="true">
+              <span class="jog-recess"></span>
+            </span>
+          </div>
+        </div>
+        <div class="seek-bank">
+          <span id="time">0:00 / —</span>
+          <label for="seek" class="sr">Playback position</label>
+          <div class="slider-slot seek-assembly">
+            <input id="seek" type="range" min="0" max="0" step="0.1" value="0" disabled>
+            <span class="seek-pendant" aria-hidden="true">
+              <img src="src/wooden-boy.webp" width="30" height="38" alt="" draggable="false">
+            </span>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section class="console" aria-labelledby="channelsTitle">
+      <div class="rail"><h2 id="channelsTitle">INSTRUMENTS</h2><span id="channelCount">8 / 16 IN THIS TRACK</span></div>
+      <div id="channels"></div>
+    </section>
+  </main>
+</body>
+</html>
