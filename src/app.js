@@ -185,7 +185,7 @@ const sailboatDisplay = get('sailboatDisplay');
 const sailboatPreview = new URLSearchParams(location.search).get('sail');
 const previewSailboat = sailboatPreview === 'whole' || sailboatPreview === 'separate';
 const renderSailboat = createSailboatFrames(sailboatDisplay, sailboatPreview === 'whole');
-const sketchDelay = 30_000;
+const sketchDelay = 15_000;
 const sketchDuration = 30_000;
 let sketchTimer;
 let sketchAnimation;
@@ -769,29 +769,18 @@ async function play() {
   }
   if (pendingLoad) {
     revision++;
-    pendingLoad.abort();
+    pendingLoad.controller.abort();
     pendingLoad = undefined;
     updateTransport();
     status('Paused');
     return;
   }
   const version = revision;
-  const track = tracks[selected];
-  const request = pendingLoad = new AbortController();
+  const request = pendingLoad = {controller: new AbortController(), play: true};
   updateTransport();
   status('Loading stems…');
   try {
-    await resumeAudio();
-    if (version !== revision) return;
-    if (!master) initializeAudioGraph();
-    const loaded = buffers ?? await loadStems(track, request.signal);
-    if (version !== revision) return;
-    buffers = loaded;
-    duration = Math.max(...buffers.map(entry => entry.buffer.duration));
-    if (context.state !== 'running') {
-      status('Audio interrupted. Tap Play.');
-      return;
-    }
+    if (!await prepareTrackAudio(request.controller.signal, version)) return;
     if (position >= duration) {
       position = 0;
     }
@@ -808,6 +797,19 @@ async function play() {
       updateTransport();
     }
   }
+}
+
+async function prepareTrackAudio(signal, version) {
+  const track = tracks[selected];
+  await resumeAudio();
+  if (version !== revision) return false;
+  if (!master) initializeAudioGraph();
+  const loaded = buffers ?? await loadStems(track, signal);
+  if (version !== revision) return false;
+  buffers = loaded;
+  duration = Math.max(...buffers.map(entry => entry.buffer.duration));
+  if (context.state !== 'running') throw new Error('Audio interrupted. Tap Play.');
+  return true;
 }
 
 function currentPosition() {
@@ -873,33 +875,64 @@ function pointerAngle(event, bounds) {
 
 function finishJog(resume) {
   if (!gesture) return;
-  const { id, moved, wasPlaying } = gesture;
+  const { id, wasPlaying, previousStatus } = gesture;
   gesture = undefined;
   if (jog.hasPointerCapture(id)) jog.releasePointerCapture(id);
   stopPreview();
-  if (resume && (moved || wasPlaying) && position < duration) {
+  if (resume && wasPlaying && position < duration) {
     startSources();
     status('Playing');
   } else if (resume) {
     ambientProcessor?.port.postMessage({type: 'transport', playing: false});
-    if (position >= duration) status('Ended');
+    if (!pendingLoad) status(wasPlaying ? 'Ended' : previousStatus);
   }
   updateTransport();
 }
 
+async function prepareJogAudio(drag) {
+  const version = revision;
+  const request = pendingLoad = {controller: new AbortController(), play: false};
+  updateTransport();
+  status('Loading stems…');
+  try {
+    if (!await prepareTrackAudio(request.controller.signal, version)) return;
+    position = Math.min(position, duration);
+    if (gesture === drag && drag.lastTurn) {
+      const {previous, turn, angularSpeed} = drag.lastTurn;
+      previewJog(Math.min(previous, duration), turn, angularSpeed);
+      status('Seeking…');
+    } else {
+      status(drag.previousStatus);
+    }
+  } catch (error) {
+    if (version === revision) {
+      position = Math.min(position, duration);
+      finishJog(false);
+      status(error.message || 'Audio unavailable');
+    }
+  } finally {
+    if (version === revision) {
+      pendingLoad = undefined;
+      updateTransport();
+    }
+  }
+}
+
 jog.onpointerdown = event => {
-  if (!powered || !buffers || pendingLoad || gesture || event.button !== 0) return;
+  if (!powered || pendingLoad || gesture || event.button !== 0) return;
   const rect = jog.getBoundingClientRect();
   const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   position = currentPosition();
   const wasPlaying = Boolean(playing);
   stopSources({preserveAmbient: isAmbientActive()});
   gesture = { id: event.pointerId, center, angle: pointerAngle(event, center),
-    lastMove: event.timeStamp, speed: 1, fastTurn: 0, wasPlaying, moved: false };
+    lastMove: event.timeStamp, speed: 1.05, fastTurn: 0, wasPlaying,
+    previousStatus: get('status').textContent };
   jog.setPointerCapture(event.pointerId);
   jog.focus({ preventScroll: true });
   nextPreviewAt = 0;
   updateTransport();
+  if (!buffers || context.state !== 'running') void prepareJogAudio(gesture);
 };
 
 jog.onpointermove = event => {
@@ -920,26 +953,33 @@ jog.onpointermove = event => {
     powerOff(true);
     return;
   }
-  const targetSpeed = 0.9 + 0.65 * (1 - Math.exp(-angularSpeed / 5));
+  const targetSpeed = 1.05 + 0.5 * (1 - Math.exp(-angularSpeed / 5));
   const response = 1 - Math.exp(-elapsed / 0.05);
   gesture.speed += (targetSpeed - gesture.speed) * response;
   const previous = position;
-  position = Math.max(0, Math.min(duration, position + step));
+  position = Math.max(0, Math.min(buffers ? duration : Infinity, position + step));
   gesture.angle = angle;
   gesture.lastMove = event.timeStamp;
   const scrubAmbient = isAmbientActive();
   if (position === previous && !scrubAmbient) return;
-  if (position !== previous) gesture.moved = true;
   jogRotation = (jogRotation + turn) % (2 * Math.PI);
   drawJogWheel(jogRotation);
-  if (scrubAmbient) {
+  if (!buffers || pendingLoad) {
+    gesture.lastTurn = {previous, turn, angularSpeed};
+    return;
+  }
+  previewJog(previous, turn, angularSpeed);
+  status('Seeking…');
+};
+
+function previewJog(previous, turn, angularSpeed) {
+  if (isAmbientActive()) {
     animateAmbientJog(turn, angularSpeed);
     previewMix(Math.min(position, Math.max(0, duration - 0.12)), 1, true);
   } else {
-    previewMix(previous, Math.sign(step) * gesture.speed);
+    previewMix(previous, Math.sign(turn) * gesture.speed);
   }
-  status('Seeking…');
-};
+}
 
 jog.onpointerup = jog.onpointercancel = jog.onlostpointercapture = event => {
   if (gesture?.id === event.pointerId) finishJog(true);
@@ -962,10 +1002,10 @@ function format(seconds) {
 }
 
 function updateTransport() {
-  get('play').disabled = !powered || Boolean(gesture);
+  get('play').disabled = !powered || Boolean(gesture || pendingLoad && !pendingLoad.play);
   repeat.disabled = !powered;
-  jog.setAttribute('aria-disabled', String(!powered || !buffers || pendingLoad));
-  get('play').textContent = playing || pendingLoad ? 'PAUSE' : 'PLAY';
+  jog.setAttribute('aria-disabled', String(!powered || Boolean(pendingLoad)));
+  get('play').textContent = playing || pendingLoad?.play ? 'PAUSE' : 'PLAY';
   panel.classList.toggle('transport-playing', Boolean(playing));
   requestRender();
 }
@@ -1092,7 +1132,7 @@ function selectTrack(index, { initial = false } = {}) {
   resetSketch();
   updateAmbientHarmony();
   updateMode(mode === 'ambient' && tracks[index].ambientRoot == null ? undefined : mode);
-  pendingLoad?.abort();
+  pendingLoad?.controller.abort();
   pendingLoad = undefined;
   updateTransport();
   buffers = undefined;
@@ -1126,7 +1166,7 @@ repeat.onclick = () => {
 get('stop').onclick = () => {
   finishJog(false);
   if (pendingLoad) revision++;
-  pendingLoad?.abort();
+  pendingLoad?.controller.abort();
   pendingLoad = undefined;
   stopSources();
   position = 0;
@@ -1174,7 +1214,7 @@ function powerOff(overloaded = false) {
   closeReadout();
   revision++;
   artRevision++;
-  pendingLoad?.abort();
+  pendingLoad?.controller.abort();
   pendingLoad = undefined;
   position = 0;
   stopSources();

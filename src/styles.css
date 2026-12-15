@@ -32,7 +32,7 @@ main {
   background:
     repeating-linear-gradient(0deg, #ffffff1c 0 1px, transparent 1px 4px),
     linear-gradient(118deg, #e9e8e1, #c4c7c4 71%, #d8d9d1);
-  box-shadow: inset 0 1px #fff, inset 0 -8px #8c9290, inset 0 -10px #eff0e7;
+  box-shadow: inset 0 1px #fff;
 }
 header, .rail {
   display: flex;
