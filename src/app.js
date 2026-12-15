@@ -3,7 +3,7 @@ import { albumCredits } from './credits.js';
 import { lyrics } from './lyrics.js';
 import { channels, tracks } from './tracks.js?v=dreamer-full-album';
 
-import { trackSketches } from './readout-sketches.js?v=dreamer-sketches-v5';
+import { trackSketches } from './readout-sketches.js?v=readout-idle';
 import { createSailboatFrames } from './sailboat.js';
 
 const get = id => document.getElementById(id);
@@ -185,11 +185,11 @@ const sailboatDisplay = get('sailboatDisplay');
 const sailboatPreview = new URLSearchParams(location.search).get('sail');
 const previewSailboat = sailboatPreview === 'whole' || sailboatPreview === 'separate';
 const renderSailboat = createSailboatFrames(sailboatDisplay, sailboatPreview === 'whole');
-const sketchStart = 30;
-const sketchEnd = 60;
-const sketchDuration = (sketchEnd - sketchStart) * 1000;
-let sketchState = 'pending';
+const sketchDelay = 30_000;
+const sketchDuration = 30_000;
+let sketchTimer;
 let sketchAnimation;
+let sketchIsSailboat = false;
 
 function clearSketch() {
   sketchAnimation?.cancel();
@@ -198,32 +198,30 @@ function clearSketch() {
 }
 
 function resetSketch() {
+  clearTimeout(sketchTimer);
   clearSketch();
-  sketchState = 'pending';
+  if (powered && !activeReadout && !document.hidden) {
+    sketchTimer = setTimeout(showTrackSketch, sketchDelay);
+  }
 }
 
-function updateTrackSketch(current) {
-  if (!powered || sketchState === 'finished' || current < sketchStart) return;
-  if (current >= sketchEnd || activeReadout) {
-    clearSketch();
-    sketchState = 'finished';
-    return;
+function showTrackSketch() {
+  if (!powered || activeReadout || document.hidden) return;
+  const {folder} = tracks[selected];
+  sketchIsSailboat = folder === 'track-13' || (previewSailboat && selected === 0);
+  const drawing = trackSketches[folder];
+  if (!sketchIsSailboat && !drawing) return;
+  readoutSketch.setAttribute('viewBox', folder === 'track-02' ? '-3 -3 70 70' : '0 0 64 64');
+  const animation = sketchAnimation = sketchIsSailboat
+    ? sailboatDisplay.animate([{ opacity: 1 }, { opacity: 1 }], { duration: sketchDuration })
+    : playSketch(drawing, sketchDuration);
+  animation.onfinish = () => {
+    if (sketchAnimation === animation) resetSketch();
+  };
+  if (sketchIsSailboat) {
+    renderSailboat(0, sketchDuration, reducedMotion.matches);
+    requestRender();
   }
-  if (!playing || document.hidden) return;
-
-  const sailboat = tracks[selected].folder === 'track-13' || (previewSailboat && selected === 0);
-  const drawing = trackSketches[tracks[selected].folder];
-  if (!sketchAnimation) {
-    if (!sailboat && !drawing) return;
-    sketchAnimation = sailboat
-      ? sailboatDisplay.animate([{ opacity: 1 }, { opacity: 1 }], { duration: sketchDuration })
-      : playSketch(drawing, sketchDuration);
-    sketchAnimation.pause();
-    sketchState = 'showing';
-  }
-  const elapsed = (current - sketchStart) * 1000;
-  sketchAnimation.currentTime = elapsed;
-  if (sailboat) renderSailboat(elapsed, sketchDuration, reducedMotion.matches);
 }
 
 // The curved edge moves across the fixed LCD grid in short increments.
@@ -260,7 +258,10 @@ function playSketch(drawing, duration) {
   return readoutSketch.animate(frames, { duration });
 }
 
-document.addEventListener('visibilitychange', requestRender);
+document.addEventListener('visibilitychange', () => {
+  resetSketch();
+  requestRender();
+});
 
 function updateLyricsRoll() {
   if (activeReadout !== lyricsReadout) return;
@@ -291,20 +292,20 @@ reducedMotion.addEventListener('change', updateLyricsRoll);
 
 function closeReadout() {
   if (!activeReadout) return;
-  updateTrackSketch(currentPosition());
   readoutRoll?.cancel();
   readoutRoll = undefined;
   lyricsTravel = 0;
   activeReadout.screen.hidden = true;
   activeReadout.button.setAttribute('aria-pressed', 'false');
   activeReadout = undefined;
+  resetSketch();
   requestRender();
 }
 
 function showReadout(readout) {
   closeReadout();
   const { button, screen } = activeReadout = readout;
-  updateTrackSketch(currentPosition());
+  resetSketch();
   screen.hidden = false;
   button.setAttribute('aria-pressed', 'true');
   const scrollManually = reducedMotion.matches;
@@ -545,28 +546,56 @@ function initializeAudioGraph() {
 }
 
 async function initializeAmbient() {
-  function disableAmbient() {
-    ambientProcessor?.disconnect();
-    ambientProcessor = undefined;
-    ambientUnavailable = true;
-    updateMode(mode === 'ambient' ? undefined : mode);
+  const url = new URL('./ambient-processor.js?v=ambient-compat', import.meta.url).href;
+
+  function connectAmbient(node) {
+    ambientInput.connect(node).connect(ambientLevel);
+    ambientProcessor = node;
+    updateAmbientHarmony();
+    node.port.postMessage({type: 'transport', playing: Boolean(playing)});
+    applyMix();
+    updateMode(mode);
   }
 
+  async function useCompatibleProcessor(error) {
+    console.warn('Ambient AudioWorklet failed. Trying compatible audio processing.', error);
+    try {
+      const {AmbientProcessor} = await import(url);
+      const processor = new AmbientProcessor(context.sampleRate);
+      const node = context.createScriptProcessor(2048, 2, 2);
+      node.port = {postMessage: data => processor.handleMessage(data)};
+      node.onaudioprocess = ({inputBuffer, outputBuffer}) => {
+        processor.process(
+          [inputBuffer.getChannelData(0), inputBuffer.getChannelData(1)],
+          [outputBuffer.getChannelData(0), outputBuffer.getChannelData(1)]
+        );
+      };
+      connectAmbient(node);
+    } catch (fallbackError) {
+      console.warn('Ambient audio processing failed.', fallbackError);
+      ambientUnavailable = true;
+      updateMode(mode === 'ambient' ? undefined : mode);
+    }
+  }
+
+  ambientLevel.connect(outputModes.ambient);
   try {
-    await context.audioWorklet.addModule(new URL('./ambient-processor.js?v=idle-processing', import.meta.url));
-    ambientProcessor = new AudioWorkletNode(context, 'xlr-ambient', {
+    await context.audioWorklet.addModule(url);
+    const node = new AudioWorkletNode(context, 'xlr-ambient', {
       channelCount: 2,
       channelCountMode: 'explicit',
       outputChannelCount: [2]
     });
-    ambientProcessor.addEventListener('processorerror', disableAmbient, { once: true });
-    ambientInput.connect(ambientProcessor).connect(ambientLevel).connect(outputModes.ambient);
-    updateAmbientHarmony();
-    ambientProcessor.port.postMessage({type: 'transport', playing: Boolean(playing)});
-    applyMix();
-    updateMode(mode);
-  } catch {
-    disableAmbient();
+    node.addEventListener('processorerror', event => {
+      ambientInput.disconnect(node);
+      node.disconnect();
+      ambientProcessor = undefined;
+      updateMode(mode);
+      void useCompatibleProcessor(event);
+    }, { once: true });
+    connectAmbient(node);
+  } catch (error) {
+    await useCompatibleProcessor(error);
   }
 }
 
@@ -677,14 +706,11 @@ function startSources(leadTime = 0.06) {
     stopSources({preserveAmbient: looping, preservePopIn: looping});
     if (looping) {
       position = 0;
-      resetSketch();
       startSources(0.006);
     } else if (selected + 1 < tracks.length) {
       selectTrack(selected + 1);
       void play();
     } else {
-      clearSketch();
-      sketchState = 'finished';
       status('Ended');
     }
   };
@@ -768,7 +794,6 @@ async function play() {
     }
     if (position >= duration) {
       position = 0;
-      resetSketch();
     }
     startSources();
     status('Playing');
@@ -1026,7 +1051,10 @@ function render(now) {
   }
   lastRender = now;
   const current = currentPosition();
-  updateTrackSketch(current);
+  const sailboatShowing = sketchIsSailboat && sketchAnimation;
+  if (sailboatShowing) {
+    renderSailboat(sketchAnimation.currentTime ?? 0, sketchDuration, reducedMotion.matches);
+  }
   const second = Math.floor(current);
   if (second !== renderedTime || duration !== renderedDuration) {
     const time = format(current);
@@ -1049,7 +1077,7 @@ function render(now) {
   if (seekControl.disabled !== seekDisabled) seekControl.disabled = seekDisabled;
   renderSeekPendant(now);
   if (playing) drawJogWheel(playbackWheelAngle(current));
-  if (playing || Math.abs(pendantAngle) >= 0.05 || Math.abs(pendantVelocity) >= 0.05) {
+  if (playing || sailboatShowing || Math.abs(pendantAngle) >= 0.05 || Math.abs(pendantVelocity) >= 0.05) {
     requestRender();
   } else {
     lastPendantFrame = undefined;
@@ -1060,8 +1088,8 @@ function selectTrack(index, { initial = false } = {}) {
   finishJog(false);
   revision++;
   stopSources();
-  resetSketch();
   selected = index;
+  resetSketch();
   updateAmbientHarmony();
   updateMode(mode === 'ambient' && tracks[index].ambientRoot == null ? undefined : mode);
   pendingLoad?.abort();
@@ -1102,7 +1130,6 @@ get('stop').onclick = () => {
   pendingLoad = undefined;
   stopSources();
   position = 0;
-  resetSketch();
   status('Stopped');
 };
 function seekPlayback(target, {trusted = false, jogDirection = 0} = {}) {
@@ -1110,10 +1137,6 @@ function seekPlayback(target, {trusted = false, jogDirection = 0} = {}) {
   const scrubAmbient = jogDirection !== 0 && isAmbientActive();
   stopSources({preserveAmbient: scrubAmbient});
   position = target;
-  if (target < sketchStart && sketchState === 'showing') {
-    clearSketch();
-    sketchState = 'finished';
-  }
   if (scrubAmbient) {
     animateAmbientJog(jogDirection);
     if (!wasPlaying) previewMix(Math.min(position, Math.max(0, duration - 0.12)), 1, true);
@@ -1187,6 +1210,7 @@ get('power').onclick = () => {
   driveOverloaded = false;
   updateTrackTitle();
   powered = true;
+  resetSketch();
   power.setAttribute('aria-pressed', 'true');
   applyMix();
   status('Ready');

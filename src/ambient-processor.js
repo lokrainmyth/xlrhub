@@ -14,9 +14,9 @@ function layerEnvelope(layer, time) {
   return ramp * ramp * (3 - 2 * ramp);
 }
 
-class AmbientProcessor extends AudioWorkletProcessor {
-  constructor() {
-    super();
+export class AmbientProcessor {
+  constructor(sampleRate) {
+    this.sampleRate = sampleRate;
     this.partials = [];
     this.chords = [];
     this.reflections = REFLECTIONS.map(seconds => ({
@@ -35,31 +35,33 @@ class AmbientProcessor extends AudioWorkletProcessor {
     this.inactiveTail = 0;
     this.playing = false;
     this.reset();
-    this.port.onmessage = ({data}) => {
-      if (data.type === 'harmony') {
-        this.root = data.root;
-        this.layerDuration = data.duration;
-        this.chords = [
-          {root: data.root, third: data.third, windows: []},
-          ...data.chords
-        ];
-        this.partials = this.chords.flatMap(chord => VOICES.map(voice => {
-          const ratio = voice.third ? 2 ** ((12 + chord.third) / 12) : voice.ratio;
-          return {...voice, chord, step: 2 * Math.PI * chord.root * ratio / sampleRate};
-        }));
-        this.layers = data.layers.map(layer => ({...layer, step: 2 * Math.PI * layer.frequency / sampleRate}));
-        this.reset();
-      } else if (data.type === 'active' && this.active !== data.value) {
-        this.active = data.value;
-        if (this.active) this.layerTime = 0;
-        else this.inactiveTail = 1.6;
-      } else if (data.type === 'transport') {
-        this.playing = data.playing;
-        if (data.reset) this.reset();
-      } else if (data.type === 'jog') {
-        this.jogMotion = data.motion;
-      }
-    };
+  }
+
+  handleMessage(data) {
+    const {sampleRate} = this;
+    if (data.type === 'harmony') {
+      this.root = data.root;
+      this.layerDuration = data.duration;
+      this.chords = [
+        {root: data.root, third: data.third, windows: []},
+        ...data.chords
+      ];
+      this.partials = this.chords.flatMap(chord => VOICES.map(voice => {
+        const ratio = voice.third ? 2 ** ((12 + chord.third) / 12) : voice.ratio;
+        return {...voice, chord, step: 2 * Math.PI * chord.root * ratio / sampleRate};
+      }));
+      this.layers = data.layers.map(layer => ({...layer, step: 2 * Math.PI * layer.frequency / sampleRate}));
+      this.reset();
+    } else if (data.type === 'active' && this.active !== data.value) {
+      this.active = data.value;
+      if (this.active) this.layerTime = 0;
+      else this.inactiveTail = 1.6;
+    } else if (data.type === 'transport') {
+      this.playing = data.playing;
+      if (data.reset) this.reset();
+    } else if (data.type === 'jog') {
+      this.jogMotion = data.motion;
+    }
   }
 
   reset() {
@@ -90,8 +92,9 @@ class AmbientProcessor extends AudioWorkletProcessor {
     }
   }
 
-  process([input], [output]) {
-    if (!this.root) return true;
+  process(input, output) {
+    if (!this.root || !output.length) return true;
+    const {sampleRate} = this;
     const [outLeft, outRight] = output;
     const [inLeft, inRight = inLeft] = input;
     const elapsed = outLeft.length / sampleRate;
@@ -171,7 +174,7 @@ class AmbientProcessor extends AudioWorkletProcessor {
         else wetRight += delayed;
       }
       outLeft[i] = dry + wetLeft * 0.24 + wetRight * 0.06;
-      outRight[i] = dry + wetRight * 0.24 + wetLeft * 0.06;
+      if (outRight) outRight[i] = dry + wetRight * 0.24 + wetLeft * 0.06;
     }
 
     this.time = (this.time + elapsed) % 70;
@@ -208,4 +211,16 @@ class AmbientProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor('xlr-ambient', AmbientProcessor);
+if (typeof registerProcessor === 'function') {
+  registerProcessor('xlr-ambient', class extends AudioWorkletProcessor {
+    constructor() {
+      super();
+      this.ambient = new AmbientProcessor(sampleRate);
+      this.port.onmessage = ({data}) => this.ambient.handleMessage(data);
+    }
+
+    process(inputs, outputs) {
+      return this.ambient.process(inputs[0], outputs[0]);
+    }
+  });
+}
