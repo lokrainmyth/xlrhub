@@ -1,5 +1,6 @@
 const cacheName = 'dreamer-stems-v1';
 const cacheLifetime = 24 * 60 * 60 * 1000;
+const playbackCacheWait = 250;
 
 export function stemUrl(track, stem) {
   const file = typeof stem === 'string' ? stem : stem.file;
@@ -14,7 +15,6 @@ export function createStemPreloader(tracks) {
   ));
   const connection = navigator.connection;
   const delay = matchMedia('(pointer: coarse)').matches ? 1800 : 700;
-  const writes = new Map();
   let cache;
   let selected = 0;
   let busy = false;
@@ -30,7 +30,6 @@ export function createStemPreloader(tracks) {
 
   async function cachedStem(url) {
     try {
-      await writes.get(url);
       const response = await (await openCache())?.match(url);
       const date = Date.parse(response?.headers.get('date'));
       if (response?.ok && Date.now() - date < cacheLifetime) return response;
@@ -39,22 +38,24 @@ export function createStemPreloader(tracks) {
     }
   }
 
-  async function fetchStem(url, signal) {
-    const cached = await cachedStem(url);
+  async function readStem(url, signal) {
     signal.throwIfAborted();
-    if (cached) return cached;
+    const fromCache = cachedStem(url)
+      .then(response => response?.arrayBuffer())
+      .catch(() => undefined);
+    let deadline;
+    const timeLimit = new Promise(resolve => {
+      deadline = setTimeout(resolve, playbackCacheWait);
+    });
+    const cachedBytes = await Promise.race([fromCache, timeLimit]).finally(() => clearTimeout(deadline));
+    signal.throwIfAborted();
+    if (cachedBytes) return cachedBytes;
 
+    // The browser can cache this request normally. Only background requests
+    // write to Cache Storage, so Play does not wait on that extra copy.
     const response = await fetch(url, { signal, referrerPolicy: 'no-referrer' });
-    const storage = await openCache();
-    if (response.ok && storage && !storageFailed && !writes.has(url)) {
-      const write = storage.put(url, response.clone())
-        .catch(() => {
-          if (!signal.aborted) storageFailed = true;
-        })
-        .finally(() => writes.delete(url));
-      writes.set(url, write);
-    }
-    return response;
+    if (!response.ok) throw new Error(String(response.status));
+    return response.arrayBuffer();
   }
 
   function canPreload() {
@@ -118,7 +119,7 @@ export function createStemPreloader(tracks) {
   connection?.addEventListener('change', () => refresh());
 
   return {
-    fetchStem,
+    readStem,
     update(trackIndex, loading) {
       const priorityChanged = selected !== trackIndex;
       selected = trackIndex;

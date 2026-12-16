@@ -2,7 +2,7 @@ import { createPopIn } from './pop-in.js?v=concert-transport';
 import { albumCredits } from './credits.js';
 import { lyrics } from './lyrics.js';
 import { channels, tracks } from './tracks.js?v=dreamer-full-album';
-import { createStemPreloader, stemUrl } from './preload-stems.js';
+import { createStemPreloader, stemUrl } from './preload-stems.js?v=playback-cache-deadline';
 
 import { trackSketches } from './readout-sketches.js?v=readout-idle';
 import { createSailboatFrames } from './sailboat.js';
@@ -739,9 +739,7 @@ function startSources(leadTime = 0.06) {
 async function loadStems(track, signal) {
   const loadStrip = async strip => {
     try {
-      const response = await stemPreloader.fetchStem(stemUrl(track, strip), signal);
-      if (!response.ok) throw new Error(String(response.status));
-      const audio = await response.arrayBuffer();
+      const audio = await stemPreloader.readStem(stemUrl(track, strip), signal);
       signal.throwIfAborted();
       const buffer = await context.decodeAudioData(audio);
       signal.throwIfAborted();
@@ -754,11 +752,15 @@ async function loadStems(track, signal) {
   const recorded = strips.filter(strip => strip.file);
   const entries = new Array(recorded.length);
   let next = 0;
+  let ready = 0;
+  status(`Loading stems… ${ready}/${recorded.length}`);
   async function loadQueue() {
     while (next < recorded.length) {
       signal.throwIfAborted();
       const index = next++;
-      entries[index] = await loadStrip(recorded[index]);
+      const entry = entries[index] = await loadStrip(recorded[index]);
+      signal.throwIfAborted();
+      if (entry.buffer) status(`Loading stems… ${++ready}/${recorded.length}`);
     }
   }
   // Start another file as soon as a slot frees up, even if a large stem is still loading.
