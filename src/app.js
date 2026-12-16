@@ -2,7 +2,7 @@ import { createPopIn } from './pop-in.js?v=concert-transport';
 import { albumCredits } from './credits.js';
 import { lyrics } from './lyrics.js';
 import { channels, tracks } from './tracks.js?v=dreamer-full-album';
-import { createStemPreloader, stemUrl } from './preload-stems.js?v=playback-cache-deadline';
+import { createStemPreloader, stemUrl } from './preload-stems.js?v=transfer-progress';
 
 import { trackSketches } from './readout-sketches.js?v=readout-idle';
 import { createSailboatFrames } from './sailboat.js';
@@ -737,36 +737,64 @@ function startSources(leadTime = 0.06) {
 }
 
 async function loadStems(track, signal) {
+  const recorded = strips.filter(strip => strip.file);
+  let ready = 0;
+  let previousStatus;
+  const transfers = new Map();
+  function showProgress() {
+    const count = `${ready}/${recorded.length}`;
+    let message = `Preparing audio… ${count}`;
+    if (transfers.size) {
+      const downloads = [...transfers.values()];
+      const megabytes = downloads.reduce((total, transfer) => total + transfer.bytes, 0) / 1000000;
+      message = downloads.some(transfer => transfer.retrying)
+        ? `Retrying… ${megabytes.toFixed(1)} MB · ${count}`
+        : `${megabytes.toFixed(1)} MB · ${count}`;
+    }
+    if (message === previousStatus) return;
+    previousStatus = message;
+    status(message);
+  }
   const loadStrip = async strip => {
     try {
-      const audio = await stemPreloader.readStem(stemUrl(track, strip), signal);
+      const audio = await stemPreloader.readStem(stemUrl(track, strip), signal, (bytes, retrying) => {
+        if (signal.aborted) return;
+        transfers.set(strip, { bytes, retrying });
+        showProgress();
+      });
       signal.throwIfAborted();
       const buffer = await context.decodeAudioData(audio);
       signal.throwIfAborted();
       return { strip, buffer };
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
-      return { strip };
+      return { strip, error };
     }
   };
-  const recorded = strips.filter(strip => strip.file);
   const entries = new Array(recorded.length);
   let next = 0;
-  let ready = 0;
-  status(`Loading stems… ${ready}/${recorded.length}`);
+  showProgress();
   async function loadQueue() {
     while (next < recorded.length) {
       signal.throwIfAborted();
       const index = next++;
       const entry = entries[index] = await loadStrip(recorded[index]);
       signal.throwIfAborted();
-      if (entry.buffer) status(`Loading stems… ${++ready}/${recorded.length}`);
+      if (entry.buffer) {
+        ready++;
+        showProgress();
+      }
     }
   }
   // Start another file as soon as a slot frees up, even if a large stem is still loading.
   await Promise.all(Array.from({ length: Math.min(4, recorded.length) }, loadQueue));
-  const failed = entries.filter(entry => !entry.buffer).map(entry => entry.strip.file);
-  if (failed.length) throw new Error(`Audio unavailable: ${failed.join(', ')}`);
+  const failed = entries.filter(entry => !entry.buffer);
+  if (failed.length) {
+    const reason = failed.some(entry => entry.error?.name === 'TimeoutError')
+      ? 'Download stalled'
+      : 'Audio unavailable';
+    throw new Error(`${reason}: ${failed.map(entry => entry.strip.file).join(', ')}`);
+  }
   if (!entries.length) throw new Error('This track has no audio files');
   return entries;
 }
@@ -795,7 +823,7 @@ async function play() {
   const version = revision;
   const request = pendingLoad = {controller: new AbortController(), play: true};
   updateTransport();
-  status('Loading stems…');
+  status('Preparing audio…');
   try {
     if (!await prepareTrackAudio(request.controller.signal, version)) return;
     if (position >= duration) {
@@ -912,7 +940,7 @@ async function prepareJogAudio(drag) {
   const version = revision;
   const request = pendingLoad = {controller: new AbortController(), play: false};
   updateTransport();
-  status('Loading stems…');
+  status('Preparing audio…');
   try {
     if (!await prepareTrackAudio(request.controller.signal, version)) return;
     position = Math.min(position, duration);
