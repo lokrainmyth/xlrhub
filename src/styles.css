@@ -968,6 +968,15 @@ main::after {
 }
 
 @media (max-width: 599px) {
+  .keys {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    row-gap: 9px;
+  }
+  .keys button { min-width: 0; padding-inline: 4px; }
+  .keys #reset, .keys #lyrics, .keys #creators { grid-column: span 2; }
+  .keys #creators { margin-inline-start: 0; }
+
   .track-display { --readout-width: 59%; }
   .track-display h2 {
     --track-title-size: clamp(1rem, 5vw, 1.3rem);

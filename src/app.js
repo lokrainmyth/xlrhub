@@ -2,6 +2,7 @@ import { createPopIn } from './pop-in.js?v=concert-transport';
 import { albumCredits } from './credits.js';
 import { lyrics } from './lyrics.js';
 import { channels, tracks } from './tracks.js?v=dreamer-full-album';
+import { createStemPreloader, stemUrl } from './preload-stems.js';
 
 import { trackSketches } from './readout-sketches.js?v=readout-idle';
 import { createSailboatFrames } from './sailboat.js';
@@ -67,6 +68,7 @@ const soloStrips = new Set();
 let position = 0;
 let duration = 0;
 let pendingLoad;
+const stemPreloader = createStemPreloader(tracks);
 const jog = get('jog');
 const repeat = get('repeat');
 const playbackWheelRate = 2 * Math.PI / 20;
@@ -737,9 +739,7 @@ function startSources(leadTime = 0.06) {
 async function loadStems(track, signal) {
   const loadStrip = async strip => {
     try {
-      const url = new URL(`songs/${track.folder}/${encodeURIComponent(strip.file)}`, document.baseURI);
-      if (strip.revision) url.searchParams.set('v', strip.revision);
-      const response = await fetch(url, { signal, referrerPolicy: 'no-referrer' });
+      const response = await stemPreloader.fetchStem(stemUrl(track, strip), signal);
       if (!response.ok) throw new Error(String(response.status));
       const audio = await response.arrayBuffer();
       signal.throwIfAborted();
@@ -1019,6 +1019,7 @@ function format(seconds) {
 }
 
 function updateTransport() {
+  stemPreloader.update(selected, Boolean(pendingLoad));
   get('play').disabled = !powered || Boolean(gesture || pendingLoad && !pendingLoad.play);
   repeat.disabled = !powered;
   jog.setAttribute('aria-disabled', String(!powered || Boolean(pendingLoad)));
