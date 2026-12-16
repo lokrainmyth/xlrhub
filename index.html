@@ -21,7 +21,8 @@
   <meta name="twitter:description" content="Explore the album in an interactive mixer. Isolate instruments, play along, and hear the songs in Ambient and Concert modes.">
   <meta name="twitter:image" content="https://lokrainmyth.com/xlrhub/xlrhub-mixer-social.jpg">
   <meta name="twitter:image:alt" content="The Dreamer mixer with a pixel-art display, a silver jog wheel, and two rows of instrument pads.">
-  <link rel="stylesheet" href="src/styles.css?v=phone-controls">
+  <link rel="icon" href="songs/cover.jpg" type="image/jpeg">
+  <link rel="stylesheet" href="src/styles.css?v=readout-glass">
   <script type="module" src="src/app.js?v=transfer-progress"></script>
 </head>
 <body>
@@ -77,6 +78,8 @@
             <button id="prev" aria-label="Previous track" disabled>PREV</button>
             <button id="next" aria-label="Next track">NEXT</button>
             <button id="reset">RESET MIX</button>
+          </div>
+          <div class="readout-keys" role="group" aria-label="Screen controls">
             <button id="lyrics" type="button" aria-pressed="false" aria-controls="lyricsDisplay">Lyrics</button>
             <button id="creators" type="button" aria-pressed="false" aria-controls="creatorsDisplay">Creators</button>
           </div>
