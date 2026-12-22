@@ -67,6 +67,8 @@ let strips = [];
 const soloStrips = new Set();
 let position = 0;
 let duration = 0;
+let loadingStartedAt = 0;
+let loadingTimer;
 let loadingSession;
 let pendingLoad;
 const stemPreloader = createStemPreloader(tracks);
@@ -731,10 +733,10 @@ async function loadStems(track, signal) {
   const recorded = strips.filter(strip => strip.file);
   if (!recorded.length) throw new Error('This track has no audio files');
 
-  // Mobile browsers have less headroom for simultaneous MP3 buffers and decoders.
-  // Keep the same AudioBuffer playback path, but stage downloads and decoding.
+  // Fetch and decode several stems at once. A single worker made mobile startup
+  // unnecessarily serial; keep mobile conservative to limit decoder/memory pressure.
   const mobile = matchMedia('(pointer: coarse)').matches;
-  const concurrency = mobile ? 1 : 2;
+  const concurrency = mobile ? 2 : 4;
   const entries = new Array(recorded.length);
   let next = 0;
   let ready = 0;
@@ -766,9 +768,29 @@ async function loadStems(track, signal) {
 }
 
 function status(message) {
-  get('status').textContent = driveOverloaded ? 'Press Power to restart' : message;
+  const elapsed = loadingStartedAt
+    ? Math.floor((performance.now() - loadingStartedAt) / 1000)
+    : 0;
+  const timedMessage = loadingStartedAt && message.startsWith('Preparing audio')
+    ? `${message} · ${elapsed}s`
+    : message;
+  get('status').textContent = driveOverloaded ? 'Press Power to restart' : timedMessage;
   get('status').classList.toggle('is-playing', message === 'Playing' && !driveOverloaded);
   requestRender();
+}
+
+function startLoadingClock() {
+  stopLoadingClock();
+  loadingStartedAt = performance.now();
+  loadingTimer = setInterval(() => {
+    if (pendingLoad) status('Preparing audio…');
+  }, 250);
+}
+
+function stopLoadingClock() {
+  if (loadingTimer !== undefined) clearInterval(loadingTimer);
+  loadingTimer = undefined;
+  loadingStartedAt = 0;
 }
 
 async function play() {
@@ -792,6 +814,7 @@ async function play() {
   const version = revision;
   const request = pendingLoad = {controller: new AbortController(), play: true};
   updateTransport();
+  startLoadingClock();
   status('Preparing audio…');
   try {
     if (!await prepareTrackAudio(request.controller.signal, version)) return;
@@ -809,6 +832,7 @@ async function play() {
     }
   } finally {
     if (version === revision) {
+      stopLoadingClock();
       pendingLoad = undefined;
       updateTransport();
     }
