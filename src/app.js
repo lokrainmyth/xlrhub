@@ -736,7 +736,7 @@ async function loadStems(track, signal) {
   // Fetch and decode several stems at once. A single worker made mobile startup
   // unnecessarily serial; keep mobile conservative to limit decoder/memory pressure.
   const mobile = matchMedia('(pointer: coarse)').matches;
-  const concurrency = mobile ? 2 : 4;
+  const concurrency = mobile ? 3 : 6;
   const entries = new Array(recorded.length);
   let next = 0;
   let ready = 0;
