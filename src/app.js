@@ -708,7 +708,8 @@ function finishPlaybackIfReady() {
 
 function pauseStreamGroup() {
   if (!playing || playing.buffering) return;
-  position = currentPosition();
+  const activeTimes = buffers.map(({strip}) => strip.media?.currentTime).filter(Number.isFinite);
+  position = activeTimes.length ? Math.min(...activeTimes) : currentPosition();
   playing.buffering = true;
   for (const strip of strips) strip.media?.pause();
   status('Buffering audio…');
@@ -766,7 +767,6 @@ async function loadStems(track, signal) {
       media.removeEventListener('canplay', onReady);
       media.removeEventListener('loadedmetadata', onMetadata);
       media.removeEventListener('error', onError);
-      signal.removeEventListener('abort', onAbort);
     };
     const onReady = () => {
       if (settled) return;
@@ -786,13 +786,14 @@ async function loadStems(track, signal) {
       reject(new Error(`Audio unavailable: ${strip.file}`));
     };
     const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
       media.pause();
       media.removeAttribute('src');
       media.load();
-      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      cleanup();
+      if (!settled) {
+        settled = true;
+        reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      }
     };
     media.addEventListener('canplay', onReady, {once:true});
     media.addEventListener('loadedmetadata', onMetadata);
@@ -891,7 +892,7 @@ function previewMix(from, speed, ambient = false) {
   const length = Math.round(sampleRate * (ambient ? 0.12 : 0.080));
   const audio = context.createBuffer(2, length, sampleRate);
   for (const { strip, buffer } of buffers) {
-    if (!isAudible(strip) || (ambient && !ambientChannels.has(strip.instrument))) continue;
+    if (!buffer || !isAudible(strip) || (ambient && !ambientChannels.has(strip.instrument))) continue;
     for (let channel = 0; channel < 2; channel++) {
       const input = buffer.getChannelData(Math.min(channel, buffer.numberOfChannels - 1));
       const output = audio.getChannelData(channel);
