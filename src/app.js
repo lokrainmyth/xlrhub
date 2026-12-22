@@ -67,6 +67,7 @@ let strips = [];
 const soloStrips = new Set();
 let position = 0;
 let duration = 0;
+let loadingSession;
 let pendingLoad;
 const stemPreloader = createStemPreloader(tracks);
 const jog = get('jog');
@@ -699,44 +700,596 @@ function startConcert(start, offset) {
   popInCrowd.start(track.concertVocalStart, track.concertApplause, start, offset);
 }
 
+function finishPlaybackIfReady() {
+  if (!playing || loadingSession || currentPosition() < duration) return;
+  position = duration;
+  stopSources();
+  finishSketch();
+  status('Ended');
+}
+
+function attachStem(entry, late = false) {
+  if (!entry?.buffer || buffers.some(item => item.strip === entry.strip)) return;
+  buffers.push(entry);
+  duration = Math.max(duration, entry.buffer.duration);
+  if (!late || !playing || position >= entry.buffer.duration) return;
+  const source = context.createBufferSource();
+  source.buffer = entry.buffer;
+  buildGraph(source, entry.strip);
+  applyMix();
+  const offset = currentPosition();
+  if (offset < entry.buffer.duration) source.start(context.currentTime + 0.025, offset);
+  source.onended = finishPlaybackIfReady;
+}
+
 function startSources(leadTime = 0.06) {
-  let lastSource;
+  if (!buffers?.length) return;
   buffers.forEach(({ strip, buffer }) => {
     if (position >= buffer.duration) return;
     const source = context.createBufferSource();
     source.buffer = buffer;
     buildGraph(source, strip);
-    if (buffer.duration === duration) lastSource = source;
+    source.onended = finishPlaybackIfReady;
   });
   applyMix();
   const start = context.currentTime + leadTime;
   const playback = { start, position };
   playing = playback;
   if (mode === 'pop-in') startConcert(start, position);
-  // The audio clock signals the end even when the interface is in a background tab.
-  lastSource.onended = () => {
-    if (playing !== playback) return;
-    const looping = repeat.getAttribute('aria-pressed') === 'true';
-    position = duration;
-    stopSources({preserveAmbient: looping, preservePopIn: looping});
-    if (looping) {
-      position = 0;
-      resetSketch();
-      startSources(0.006);
-    } else if (selected + 1 < tracks.length) {
-      selectTrack(selected + 1);
-      void play();
-    } else {
-      finishSketch();
-      status('Ended');
-    }
-  };
   for (const strip of strips) strip.nodes?.source.start(start, position);
   ambientProcessor?.port.postMessage({type: 'transport', playing: true});
   updateTransport();
 }
 
-async function loadStems(track, signal) {
+function status(message) {
+  get('status').textContent = driveOverloaded ? 'Press Power to restart' : message;
+  get('status').classList.toggle('is-playing', message === 'Playing' && !driveOverloaded);
+  requestRender();
+}
+
+async function play() {
+  if (playing) {
+    position = currentPosition();
+    stopSources();
+    status('Paused');
+    return;
+  }
+  if (pendingLoad) {
+    revision++;
+    pendingLoad.controller.abort();
+    pendingLoad = undefined;
+    loadingSession = undefined;
+    updateTransport();
+    status('Paused');
+    return;
+  }
+  const version = revision;
+  const request = pendingLoad = {controller: new AbortController(), play: true};
+  updateTransport();
+  status('Preparing audio…');
+  try {
+    if (!await prepareTrackAudio(request.controller.signal, version)) return;
+    if (position >= duration) {
+      position = 0;
+      resetSketch();
+    }
+    startSources();
+    status('Playing');
+  } catch (error) {
+    if (version === revision) {
+      stopSources();
+      status(error.message || 'Audio playback failed');
+    }
+  } finally {
+    if (version === revision) {
+      pendingLoad = undefined;
+      updateTransport();
+    }
+  }
+}
+
+async function prepareTrackAudio(signal, version) {
+  const track = tracks[selected];
+  await resumeAudio();
+  if (version !== revision) return false;
+  if (!master) initializeAudioGraph();
+  if (buffers?.length) return true;
+
+  buffers = [];
+  duration = 0;
+  let resolveFirst;
+  let rejectFirst;
+  const firstReady = new Promise((resolve, reject) => {
+    resolveFirst = resolve;
+    rejectFirst = reject;
+  });
+  const session = {version, done: false};
+  loadingSession = session;
+  session.promise = loadStems(track, signal, (entry, first) => {
+    if (version !== revision) return;
+    attachStem(entry, !first);
+    if (first) resolveFirst(true);
+    if (playing && currentPosition() >= duration) finishPlaybackIfReady();
+  }).then(() => {
+    session.done = true;
+    if (loadingSession === session) loadingSession = undefined;
+    finishPlaybackIfReady();
+  }).catch(error => {
+    session.done = true;
+    if (loadingSession === session) loadingSession = undefined;
+    if (!buffers.length) rejectFirst(error);
+    else status('Some audio unavailable');
+    finishPlaybackIfReady();
+  });
+  signal.addEventListener('abort', () => {
+    if (loadingSession === session) loadingSession = undefined;
+  }, {once:true});
+  await firstReady;
+  if (version !== revision || context.state !== 'running') return false;
+  return true;
+}
+
+function currentPosition() {
+  return playing ? Math.min(duration, playing.position + Math.max(0, context.currentTime - playing.start)) : position;
+}
+
+function stopPreview() {
+  if (!preview) return;
+  preview.stop();
+  preview = undefined;
+}
+
+function previewMix(from, speed, ambient = false) {
+  if (context.state !== 'running' || context.currentTime < nextPreviewAt) return;
+  const sampleRate = context.sampleRate;
+  const length = Math.round(sampleRate * (ambient ? 0.12 : 0.080));
+  const audio = context.createBuffer(2, length, sampleRate);
+  for (const { strip, buffer } of buffers) {
+    if (!isAudible(strip) || (ambient && !ambientChannels.has(strip.instrument))) continue;
+    for (let channel = 0; channel < 2; channel++) {
+      const input = buffer.getChannelData(Math.min(channel, buffer.numberOfChannels - 1));
+      const output = audio.getChannelData(channel);
+      for (let i = 0; i < length; i++) {
+        const index = Math.round((from + i / sampleRate * speed) * buffer.sampleRate);
+        if (index < 0 || index >= input.length) continue;
+        const fade = Math.min(1, i / (sampleRate * 0.012), (length - 1 - i) / (sampleRate * 0.016));
+        output[i] += input[index] * fade;
+      }
+    }
+  }
+  const source = context.createBufferSource();
+  source.buffer = audio;
+  source.connect(ambient ? ambientInput : master);
+  source.onended = () => {
+    source.disconnect();
+    if (preview === source) preview = undefined;
+  };
+  preview = source;
+  source.start();
+  nextPreviewAt = context.currentTime + audio.duration;
+}
+
+function isAmbientActive() {
+  return mode === 'ambient' && Boolean(ambientProcessor) && tracks[selected].ambientRoot != null;
+}
+
+function animateAmbientJog(turn, speed = 4) {
+  const motion = Math.sign(turn) * (0.48 + 0.52 * Math.tanh(speed / 5));
+  ambientProcessor.port.postMessage({type: 'jog', motion});
+}
+
+function playbackWheelAngle(current) {
+  return jogRotation + (current - playing.position) * playbackWheelRate;
+}
+
+function drawJogWheel(angle) {
+  jog.style.setProperty('--jog-angle', `${angle}rad`);
+}
+
+function pointerAngle(event, bounds) {
+  return Math.atan2(event.clientY - bounds.y, event.clientX - bounds.x);
+}
+
+function finishJog(resume) {
+  if (!gesture) return;
+  const { id, wasPlaying, previousStatus } = gesture;
+  gesture = undefined;
+  if (jog.hasPointerCapture(id)) jog.releasePointerCapture(id);
+  stopPreview();
+  if (resume && wasPlaying && position < duration) {
+    startSources();
+    status('Playing');
+  } else if (resume) {
+    ambientProcessor?.port.postMessage({type: 'transport', playing: false});
+    if (wasPlaying) finishSketch();
+    if (!pendingLoad) status(wasPlaying ? 'Ended' : previousStatus);
+  }
+  updateTransport();
+}
+
+async function prepareJogAudio(drag) {
+  const version = revision;
+  const request = pendingLoad = {controller: new AbortController(), play: false};
+  updateTransport();
+  status('Preparing audio…');
+  try {
+    if (!await prepareTrackAudio(request.controller.signal, version)) return;
+    position = Math.min(position, duration);
+    if (gesture === drag && drag.lastTurn) {
+      const {previous, turn, angularSpeed} = drag.lastTurn;
+      previewJog(Math.min(previous, duration), turn, angularSpeed);
+      status('Seeking…');
+    } else {
+      status(drag.previousStatus);
+    }
+  } catch (error) {
+    if (version === revision) {
+      position = Math.min(position, duration);
+      finishJog(false);
+      status(error.message || 'Audio unavailable');
+    }
+  } finally {
+    if (version === revision) {
+      pendingLoad = undefined;
+      updateTransport();
+    }
+  }
+}
+
+jog.onpointerdown = event => {
+  if (!powered || pendingLoad || gesture || event.button !== 0) return;
+  const rect = jog.getBoundingClientRect();
+  const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  position = currentPosition();
+  const wasPlaying = Boolean(playing);
+  stopSources({preserveAmbient: isAmbientActive()});
+  gesture = { id: event.pointerId, center, angle: pointerAngle(event, center),
+    lastMove: event.timeStamp, speed: 1.05, fastTurn: 0, wasPlaying,
+    previousStatus: get('status').textContent };
+  jog.setPointerCapture(event.pointerId);
+  jog.focus({ preventScroll: true });
+  nextPreviewAt = 0;
+  updateTransport();
+  if (!buffers || context.state !== 'running') void prepareJogAudio(gesture);
+};
+
+jog.onpointermove = event => {
+  if (gesture?.id !== event.pointerId) return;
+  const angle = pointerAngle(event, gesture.center);
+  const difference = angle - gesture.angle;
+  const turn = Math.atan2(Math.sin(difference), Math.cos(difference));
+  if (Math.abs(turn) < 0.01) return;
+  const step = turn * 0.8;
+  const elapsed = Math.max(0.012, (event.timeStamp - gesture.lastMove) / 1000);
+  const angularSpeed = Math.abs(turn) / elapsed;
+  // Require sustained movement in one direction so a flick or jitter cannot trip the drive.
+  if (angularSpeed < 12 || Math.sign(turn) !== Math.sign(gesture.fastTurn)) {
+    gesture.fastTurn = 0;
+  }
+  if (angularSpeed >= 12) gesture.fastTurn += turn;
+  if (Math.abs(gesture.fastTurn) >= 1.5 * Math.PI) {
+    powerOff(true);
+    return;
+  }
+  const targetSpeed = 1.05 + 0.5 * (1 - Math.exp(-angularSpeed / 5));
+  const response = 1 - Math.exp(-elapsed / 0.05);
+  gesture.speed += (targetSpeed - gesture.speed) * response;
+  const previous = position;
+  position = Math.max(0, Math.min(buffers ? duration : Infinity, position + step));
+  gesture.angle = angle;
+  gesture.lastMove = event.timeStamp;
+  const scrubAmbient = isAmbientActive();
+  if (position === previous && !scrubAmbient) return;
+  jogRotation = (jogRotation + turn) % (2 * Math.PI);
+  drawJogWheel(jogRotation);
+  if (!buffers || pendingLoad) {
+    gesture.lastTurn = {previous, turn, angularSpeed};
+    return;
+  }
+  previewJog(previous, turn, angularSpeed);
+  status('Seeking…');
+};
+
+function previewJog(previous, turn, angularSpeed) {
+  if (isAmbientActive()) {
+    animateAmbientJog(turn, angularSpeed);
+    previewMix(Math.min(position, Math.max(0, duration - 0.12)), 1, true);
+  } else {
+    previewMix(previous, Math.sign(turn) * gesture.speed);
+  }
+}
+
+jog.onpointerup = jog.onpointercancel = jog.onlostpointercapture = event => {
+  if (gesture?.id === event.pointerId) finishJog(true);
+};
+
+jog.onkeydown = event => {
+  if (!powered || !buffers || pendingLoad || gesture) return;
+  const steps = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
+  if (!(event.key in steps) && !['Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const target = event.key === 'Home' ? 0 : event.key === 'End' ? duration :
+    Math.max(0, Math.min(duration, currentPosition() + steps[event.key]));
+  const delta = target - currentPosition();
+  get('seek').value = target;
+  seekPlayback(target, { jogDirection: Math.sign(delta) });
+};
+
+function format(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+}
+
+function updateTransport() {
+  stemPreloader.update(selected, Boolean(pendingLoad));
+  get('play').disabled = !powered || Boolean(gesture || pendingLoad && !pendingLoad.play);
+  repeat.disabled = !powered;
+  jog.setAttribute('aria-disabled', String(!powered || Boolean(pendingLoad)));
+  get('play').textContent = playing || pendingLoad?.play ? 'PAUSE' : 'PLAY';
+  panel.classList.toggle('transport-playing', Boolean(playing));
+  requestRender();
+}
+
+const seekControl = get('seek');
+const seekAssembly = seekControl.parentElement;
+let seekDrag;
+let pendantAngle = 0;
+let pendantVelocity = 0;
+let lastPendantFrame;
+let drawnSeekFraction;
+let drawnPendantAngle;
+let renderFrame;
+let lastRender;
+let renderedClock;
+let renderedDuration;
+let renderedTime;
+
+function requestRender() {
+  renderFrame ??= requestAnimationFrame(render);
+}
+
+seekControl.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || seekControl.disabled) return;
+  seekDrag = { id: event.pointerId, x: event.clientX, time: event.timeStamp, speed: 0, edge: 0 };
+  if (context?.state === 'suspended') context.resume().catch(() => {});
+});
+window.addEventListener('pointermove', event => {
+  if (event.pointerId !== seekDrag?.id) return;
+  const delta = event.clientX - seekDrag.x;
+  seekDrag.speed = delta / Math.max(4, event.timeStamp - seekDrag.time);
+  seekDrag.x = event.clientX;
+  seekDrag.time = event.timeStamp;
+  pendantVelocity = Math.max(-210, Math.min(210, -seekDrag.speed * 130));
+  requestRender();
+}, { capture: true, passive: true });
+for (const type of ['pointerup', 'pointercancel']) {
+  window.addEventListener(type, event => {
+    if (event.pointerId === seekDrag?.id) seekDrag = undefined;
+  });
+}
+window.addEventListener('blur', () => { seekDrag = undefined; });
+
+function playSeekKnock() {
+  if (context?.state !== 'running') return;
+  const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * 0.06), context.sampleRate);
+  const samples = buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) {
+    const time = i / context.sampleRate;
+    samples[i] = Math.min(1, time / 0.001) * (
+      0.08 * (Math.random() * 2 - 1) * Math.exp(-time / 0.004) +
+      0.10 * Math.sin(2 * Math.PI * 175 * time) * Math.exp(-time / 0.01)
+    );
+  }
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  source.start();
+}
+
+function renderSeekPendant(now) {
+  const dt = Math.min(0.04, (now - (lastPendantFrame ?? now)) / 1000);
+  lastPendantFrame = now;
+  pendantVelocity += (-190 * pendantAngle - 13 * pendantVelocity) * dt;
+  pendantAngle += pendantVelocity * dt;
+  const fraction = duration ? Number(seekControl.value) / duration : 0;
+  const angle = pendantAngle.toFixed(1);
+  if (fraction !== drawnSeekFraction) {
+    seekAssembly.style.setProperty('--seek-fraction', fraction);
+    drawnSeekFraction = fraction;
+  }
+  if (angle !== drawnPendantAngle) {
+    seekAssembly.style.setProperty('--pendant-angle', angle + 'deg');
+    drawnPendantAngle = angle;
+  }
+}
+
+function render(now) {
+  renderFrame = undefined;
+  if (playing && touchScreen.matches && lastRender !== undefined && now - lastRender < 31) {
+    requestRender();
+    return;
+  }
+  lastRender = now;
+  const current = currentPosition();
+  updateTrackSketch(current);
+  const second = Math.floor(current);
+  if (second !== renderedTime || duration !== renderedDuration) {
+    const time = format(current);
+    get('time').textContent = `${time} / ${duration ? format(duration) : '—'}`;
+    jog.setAttribute('aria-valuenow', second);
+    jog.setAttribute('aria-valuetext', time);
+    renderedTime = second;
+  }
+  if (duration !== renderedDuration) {
+    seekControl.max = duration;
+    jog.setAttribute('aria-valuemax', Math.floor(duration));
+    renderedDuration = duration;
+    renderedClock = undefined;
+  }
+  if (current !== renderedClock) {
+    seekControl.value = current;
+    renderedClock = current;
+  }
+  const seekDisabled = !powered || !duration || Boolean(gesture);
+  if (seekControl.disabled !== seekDisabled) seekControl.disabled = seekDisabled;
+  renderSeekPendant(now);
+  if (playing) drawJogWheel(playbackWheelAngle(current));
+  if (playing || Math.abs(pendantAngle) >= 0.05 || Math.abs(pendantVelocity) >= 0.05) {
+    requestRender();
+  } else {
+    lastPendantFrame = undefined;
+  }
+}
+
+function selectTrack(index, { initial = false } = {}) {
+  finishJog(false);
+  revision++;
+  stopSources();
+  selected = index;
+  resetSketch();
+  updateAmbientHarmony();
+  updateMode(mode === 'ambient' && tracks[index].ambientRoot == null ? undefined : mode);
+  pendingLoad?.controller.abort();
+  pendingLoad = undefined;
+  loadingSession = undefined;
+  updateTransport();
+  buffers = undefined;
+  position = duration = 0;
+  updateTransport();
+  const track = tracks[index];
+  lyricsButton.disabled = !(track.folder in lyrics);
+  if (activeReadout === lyricsReadout) showLyrics();
+  get('trackNumber').textContent = `${String(index + 1).padStart(2, '0')} / ${String(tracks.length).padStart(2, '0')}`;
+  get('prev').disabled = index === 0;
+  get('next').disabled = index === tracks.length - 1;
+  soloStrips.clear();
+  get('channels').replaceChildren();
+  strips = channels.map(([key, name]) => createStrip(key, name, track.stems[key]));
+  const recordedStrips = strips.filter(strip => strip.file);
+  recordedStrips.forEach((strip, index) => {
+    strip.pad.style.setProperty('--ambient-phase', `${-1.45 * index}s`);
+  });
+  get('channelCount').textContent = `${recordedStrips.length} / ${strips.length} IN THIS TRACK`;
+  if (!initial) status('Ready');
+  if (powered && !canvas.hidden && mode !== 'pop-in') drawArt(track, ++artRevision);
+  applyMix();
+}
+
+get('prev').onclick = () => selectTrack(selected - 1);
+get('next').onclick = () => selectTrack(selected + 1);
+get('play').onclick = play;
+repeat.onclick = () => {
+  repeat.setAttribute('aria-pressed', String(repeat.getAttribute('aria-pressed') === 'false'));
+};
+get('stop').onclick = () => {
+  finishJog(false);
+  if (pendingLoad) revision++;
+  pendingLoad?.controller.abort();
+  pendingLoad = undefined;
+  stopSources();
+  position = 0;
+  resetSketch();
+  status('Stopped');
+};
+function seekPlayback(target, {trusted = false, jogDirection = 0} = {}) {
+  const wasPlaying = Boolean(playing);
+  const scrubAmbient = jogDirection !== 0 && isAmbientActive();
+  stopSources({preserveAmbient: scrubAmbient});
+  position = target;
+  if (scrubAmbient) {
+    animateAmbientJog(jogDirection);
+    if (!wasPlaying) previewMix(Math.min(position, Math.max(0, duration - 0.12)), 1, true);
+  }
+  if (trusted && seekDrag) {
+    const edge = position <= 0 ? -1 : position >= duration - 0.1 ? 1 : 0;
+    if (edge && edge !== seekDrag.edge && seekDrag.speed * edge >= 0.55) playSeekKnock();
+    seekDrag.edge = edge;
+  }
+  if (wasPlaying && position < duration) startSources();
+  else if (wasPlaying) {
+    ambientProcessor?.port.postMessage({type: 'transport', playing: false});
+    finishSketch();
+    status('Ended');
+  }
+  requestRender();
+}
+get('seek').oninput = event => seekPlayback(Number(event.target.value), {trusted: event.isTrusted});
+get('master').oninput = applyMix;
+get('reset').onclick = () => {
+  get('master').value = 80;
+  updateMode(undefined);
+  soloStrips.clear();
+  for (const strip of strips) strip.muted = false;
+  applyMix();
+};
+
+function powerOff(overloaded = false) {
+  clearTimeout(screenStartTimer);
+  screenStartTimer = undefined;
+  finishJog(false);
+  powered = false;
+  if (context?.state === 'running') playSwitchSound(overloaded);
+  driveOverloaded = overloaded;
+  closeReadout();
+  revision++;
+  artRevision++;
+  pendingLoad?.controller.abort();
+  pendingLoad = undefined;
+  loadingSession = undefined;
+  position = 0;
+  stopSources();
+  resetSketch();
+  applyMix();
+  canvas.hidden = true;
+  displayedArt = undefined;
+  pixels.clearRect(0, 0, canvas.width, canvas.height);
+  get('bootScreen').hidden = true;
+  get('power').setAttribute('aria-pressed', 'false');
+  updateTrackTitle();
+  status('Press Power');
+}
+
+get('power').onclick = () => {
+  if (powered) {
+    powerOff();
+    return;
+  }
+
+  // Schedule the click in the gesture, even if the device is still waking its output.
+  try {
+    const resumed = resumeAudio();
+    resumed.catch(() => {
+      // Play can retry opening the audio output.
+    });
+    playSwitchSound();
+  } catch {
+    // The display can start even when audio is unavailable.
+  }
+
+  const power = get('power');
+  const bootScreen = get('bootScreen');
+  driveOverloaded = false;
+  updateTrackTitle();
+  powered = true;
+  resetSketch();
+  power.setAttribute('aria-pressed', 'true');
+  applyMix();
+  status('Ready');
+  updateTransport();
+
+  bootScreen.hidden = false;
+  bootScreen.classList.add('starting');
+  screenStartTimer = setTimeout(() => {
+    bootScreen.hidden = true;
+    canvas.hidden = false;
+    drawArt(tracks[selected], ++artRevision);
+  }, 310);
+};
+modeButtons.forEach(control => {
+  control.onclick = () => updateMode(mode === control.dataset.mode ? undefined : control.dataset.mode);
+});
+
+renderAlbumCredits();
+selectTrack(0, { initial: true });async function loadStems(track, signal, onReady) {
   const recorded = strips.filter(strip => strip.file);
   let ready = 0;
   let previousStatus;
@@ -751,9 +1304,10 @@ async function loadStems(track, signal) {
         ? `Retrying… ${megabytes.toFixed(1)} MB · ${count}`
         : `${megabytes.toFixed(1)} MB · ${count}`;
     }
-    if (message === previousStatus) return;
-    previousStatus = message;
-    status(message);
+    if (message !== previousStatus) {
+      previousStatus = message;
+      status(message);
+    }
   }
   const loadStrip = async strip => {
     try {
@@ -771,29 +1325,28 @@ async function loadStems(track, signal) {
       return { strip, error };
     }
   };
-  const entries = new Array(recorded.length);
+  const entries = [];
   let next = 0;
   showProgress();
   async function loadQueue() {
     while (next < recorded.length) {
       signal.throwIfAborted();
-      const index = next++;
-      const entry = entries[index] = await loadStrip(recorded[index]);
+      const strip = recorded[next++];
+      const entry = await loadStrip(strip);
       signal.throwIfAborted();
       if (entry.buffer) {
+        entries.push(entry);
         ready++;
-        showProgress();
+        onReady(entry, ready === 1);
       }
+      showProgress();
     }
   }
-  // Start another file as soon as a slot frees up, even if a large stem is still loading.
   await Promise.all(Array.from({ length: Math.min(4, recorded.length) }, loadQueue));
-  const failed = entries.filter(entry => !entry.buffer);
+  const failed = recorded.filter(strip => !entries.some(entry => entry.strip === strip));
   if (failed.length) {
-    const reason = failed.some(entry => entry.error?.name === 'TimeoutError')
-      ? 'Download stalled'
-      : 'Audio unavailable';
-    throw new Error(`${reason}: ${failed.map(entry => entry.strip.file).join(', ')}`);
+    const reason = 'Audio unavailable';
+    throw new Error(`${reason}: ${failed.map(strip => strip.file).join(', ')}`);
   }
   if (!entries.length) throw new Error('This track has no audio files');
   return entries;
