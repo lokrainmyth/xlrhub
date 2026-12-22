@@ -126,6 +126,7 @@ async function startGroup() {
     const results = await Promise.all(stems.map(({audio}) => audio.play()));
     playing = true;
     groupPausedForBuffer = false;
+    playButton.textContent = 'PAUSE';
     const elapsed = performance.now() - issuedAt;
     const starts = stems.map(stem => stem.startedAt).filter(Number.isFinite);
     const skew = starts.length > 1 ? Math.max(...starts) - Math.min(...starts) : 0;
@@ -147,7 +148,8 @@ async function startGroup() {
 function handleWaiting(channel) {
   if (!playing || groupPausedForBuffer) return;
   groupPausedForBuffer = true;
-  position = stems[0]?.audio.currentTime || position;
+  const times = stems.map(({audio}) => audio.currentTime).filter(Number.isFinite);
+  position = times.length ? Math.min(...times) : position;
   stems.forEach(({audio}) => audio.pause());
   playing = false;
   cancelAnimationFrame(raf);
