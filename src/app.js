@@ -734,7 +734,7 @@ function startSources() {
   const start = context.currentTime;
   playing = {start, position};
   if (mode === 'pop-in') startConcert(start, position);
-  for ( (const {strip} of buffers) {
+  for (const {strip} of buffers) {
     strip.media.play().catch(() => {
       if (playing) {
         position = currentPosition();
@@ -760,6 +760,7 @@ async function loadStems(track, signal) {
     media.addEventListener('stalled', pauseStreamGroup);
     media.addEventListener('canplay', resumeStreamGroupIfReady);
     media.addEventListener('timeupdate', finishPlaybackIfReady);
+    media.addEventListener('ended', finishPlaybackIfReady);
     let settled = false;
     const cleanup = () => {
       media.removeEventListener('canplay', onReady);
@@ -862,35 +863,19 @@ async function prepareTrackAudio(signal, version) {
   if (buffers?.length) return true;
   buffers = [];
   duration = 0;
-  let resolveFirst, rejectFirst;
-  const firstReady = new Promise((resolve, reject) => {
-    resolveFirst = resolve;
-    rejectFirst = reject;
-  });
-  const session = {version};
-  loadingSession = session;
-  session.promise = loadStems(track, signal, (entry, first) => {
-    if (version !== revision) return;
-    attachStem(entry, !first);
-    if (first) resolveFirst(true);
-  }).then(() => {
-    if (loadingSession === session) loadingSession = undefined;
-    finishPlaybackIfReady();
-  }).catch(error => {
-    if (loadingSession === session) loadingSession = undefined;
-    if (!buffers.length) rejectFirst(error);
-    else status('Some audio unavailable');
-    finishPlaybackIfReady();
-  });
-  signal.addEventListener('abort', () => {
-    if (loadingSession === session) loadingSession = undefined;
-  }, {once:true});
-  await firstReady;
-  return version === revision && context.state === 'running';
+  const entries = await loadStems(track, signal);
+  signal.throwIfAborted();
+  if (version !== revision) return false;
+  buffers = entries;
+  duration = Math.max(...entries.map(entry => entry.duration));
+  if (context.state !== 'running') throw new Error('Audio interrupted. Tap Play.');
+  return true;
 }
 
 function currentPosition() {
-  return playing ? Math.min(duration, playing.position + Math.max(0, context.currentTime - playing.start)) : position;
+  if (!playing) return position;
+  if (playing.buffering) return position;
+  return Math.min(duration, playing.position + Math.max(0, context.currentTime - playing.start));
 }
 
 function stopPreview() {
@@ -901,6 +886,7 @@ function stopPreview() {
 
 function previewMix(from, speed, ambient = false) {
   if (context.state !== 'running' || context.currentTime < nextPreviewAt) return;
+  if (!buffers?.every(entry => entry.buffer)) return;
   const sampleRate = context.sampleRate;
   const length = Math.round(sampleRate * (ambient ? 0.12 : 0.080));
   const audio = context.createBuffer(2, length, sampleRate);
