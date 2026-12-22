@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XLR HUB · Streaming audio prototype</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.45 system-ui, sans-serif; background:#17191c; color:#f1f1ed; }
+  body { max-width:760px; margin:40px auto; padding:0 20px; }
+  h1 { font-size:1.5rem; letter-spacing:.08em; }
+  p { color:#b8bdc2; }
+  button { padding:12px 20px; margin:8px 8px 8px 0; border:1px solid #737a80; border-radius:8px; background:#292e33; color:white; font:inherit; }
+  button:disabled { opacity:.45; }
+  input { width:100%; }
+  #status { margin:20px 0 8px; color:#d8d2ad; min-height:1.5em; }
+  #log { white-space:pre-wrap; overflow-wrap:anywhere; padding:14px; background:#202428; border-radius:8px; color:#bfc8ce; font:12px/1.5 ui-monospace,monospace; }
+  .row { display:flex; align-items:center; gap:12px; }
+  #time { min-width:100px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>XLR HUB / STREAMING AUDIO TEST</h1>
+<p>Isolated prototype. It uses the existing eight MP3 stems for “Life is a dream”. No files are split or modified.</p>
+<div>
+  <button id="play">PLAY</button><button id="stop">STOP</button>
+</div>
+<div class="row"><span id="time">0:00 / —</span></div>
+<input id="seek" type="range" min="0" max="0" step="0.1" value="0" disabled>
+<div id="status">Ready. Press Play to test progressive loading.</div>
+<pre id="log">Audio elements have not been initialized.</pre>
+<script type="module" src="./src/streaming-test.js"></script>
+</body>
+</html>
