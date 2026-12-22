@@ -50,6 +50,10 @@ function initialize() {
     const gain = context.createGain();
     gain.gain.value = typeof definition === 'object' && definition.gain != null ? definition.gain : 1;
     source.connect(gain).connect(master);
+    audio.addEventListener('playing', () => {
+      const stem = stems.find(item => item.audio === audio);
+      if (stem) stem.startedAt = performance.now();
+    });
     audio.addEventListener('waiting', () => handleWaiting(channel));
     audio.addEventListener('stalled', () => handleWaiting(channel));
     audio.addEventListener('error', () => {
@@ -78,13 +82,19 @@ function waitUntilReady(timeoutMs = 25000) {
       error ? reject(error) : resolve();
     }
     for (const {audio, channel} of pending) {
+      let settled = false;
       const ready = () => {
-        if (audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
+        if (settled || audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
+        settled = true;
         remaining--;
         writeLog(channel + ' ready (' + remaining + ' streams still waiting)');
         if (!remaining) finish();
       };
-      const failed = () => finish(new Error('Could not load ' + channel));
+      const failed = () => {
+        if (settled) return;
+        settled = true;
+        finish(new Error('Could not load ' + channel));
+      };
       audio.addEventListener('canplay', ready);
       audio.addEventListener('error', failed);
       cleanups.push(() => audio.removeEventListener('canplay', ready));
@@ -104,7 +114,6 @@ async function startGroup() {
     await context.resume();
     stems.forEach(({audio}) => {
       audio.preload = 'auto';
-      if (audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) audio.load();
       if (position > 0 && Number.isFinite(audio.duration)) audio.currentTime = Math.min(position, audio.duration);
     });
     say('Loading enough audio to start all stems…');
@@ -112,12 +121,16 @@ async function startGroup() {
     await waitUntilReady();
     writeLog('All stems can play after ' + ((performance.now() - startedWaiting) / 1000).toFixed(2) + 's of readiness wait.');
     stems.forEach(({audio}) => { audio.currentTime = Math.min(position, audio.duration || position); });
+    stems.forEach(stem => { stem.startedAt = null; });
     const issuedAt = performance.now();
     const results = await Promise.all(stems.map(({audio}) => audio.play()));
     playing = true;
     groupPausedForBuffer = false;
     const elapsed = performance.now() - issuedAt;
+    const starts = stems.map(stem => stem.startedAt).filter(Number.isFinite);
+    const skew = starts.length > 1 ? Math.max(...starts) - Math.min(...starts) : 0;
     writeLog('Issued play() to all ' + results.length + ' stems in one task; promises resolved in ' + elapsed.toFixed(1) + 'ms.');
+    writeLog('Observed playing-event start spread: ' + (starts.length === results.length ? skew.toFixed(1) + 'ms across ' + starts.length + ' stems' : 'not all events observed (' + starts.length + '/' + results.length + ')') + '.');
     say('Playing. Watch the diagnostics for buffering and synchronization.');
     lastStartSkew = null;
     updateLoop();
