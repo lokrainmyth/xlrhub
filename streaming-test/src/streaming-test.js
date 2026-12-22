@@ -26,6 +26,11 @@ let startEventSpreadMs = null;
 let maxObservedDriftMs = 0;
 let bufferEvents = 0;
 let latestDriftMs = 0;
+let maxDriftAfterCorrectionMs = 0;
+let syncTimer = 0;
+let correctionEnabled = true;
+const correctionGain = 0.035;
+const maxRateOffset = 0.015;
 
 function say(message) { status.textContent = message; }
 function stamp() { return (performance.now() / 1000).toFixed(3) + 's'; }
@@ -153,6 +158,7 @@ async function startGroup() {
     writeLog('All play() promises settled ' + clickToPlay.toFixed(0) + 'ms after the start request.');
     say('Playing. Live drift is measured below; no automatic correction is applied.');
     maxObservedDriftMs = 0;
+    maxDriftAfterCorrectionMs = 0;
     updateLoop();
   } catch (error) {
     say(error.message || 'Could not start audio.');
@@ -171,9 +177,11 @@ function handleWaiting(channel) {
   if (!playing || groupPausedForBuffer) return;
   groupPausedForBuffer = true;
   bufferEvents++;
+  resetPlaybackRates();
   const times = stems.map(({audio}) => audio.currentTime).filter(Number.isFinite);
   position = times.length ? Math.min(...times) : position;
   stems.forEach(({audio}) => audio.pause());
+  resetPlaybackRates();
   playing = false;
   cancelAnimationFrame(raf);
   say('Buffering on ' + channel + ' — paused the whole group.');
@@ -189,6 +197,9 @@ function renderMetrics() {
   lines.push('Start-event spread: ' + (startEventSpreadMs == null ? 'not measured yet' : startEventSpreadMs.toFixed(1) + ' ms'));
   lines.push('Current inter-stem drift: ' + latestDriftMs.toFixed(1) + ' ms');
   lines.push('Maximum observed drift: ' + maxObservedDriftMs.toFixed(1) + ' ms');
+  lines.push('Sync correction: ' + (correctionEnabled ? 'ON (playback-rate trim ±1.5%)' : 'OFF'));
+  lines.push('Maximum drift with correction: ' + maxDriftAfterCorrectionMs.toFixed(1) + ' ms');
+  lines.push('Playback-rate trims: ' + stems.map(({channel,audio}) => channel + '=' + audio.playbackRate.toFixed(4)).join(', '));
   lines.push('Group buffering events: ' + bufferEvents);
   lines.push('');
   for (const {channel, audio} of stems) {
@@ -202,6 +213,21 @@ function renderMetrics() {
     );
   }
   metrics.textContent = lines.join('\n');
+}
+
+function applyDriftCorrection() {
+  if (!playing || !correctionEnabled || stems.length < 2) return;
+  const referenceTime = stems[0].audio.currentTime;
+  for (let i = 1; i < stems.length; i++) {
+    const audio = stems[i].audio;
+    const error = referenceTime - audio.currentTime;
+    const rate = Math.max(1 - maxRateOffset, Math.min(1 + maxRateOffset, 1 + error * correctionGain));
+    audio.playbackRate = rate;
+  }
+}
+
+function resetPlaybackRates() {
+  stems.forEach(({audio}) => { audio.playbackRate = 1; });
 }
 
 function updateLoop() {
@@ -220,6 +246,8 @@ function updateLoop() {
       const times = stems.map(({audio}) => audio.currentTime).filter(Number.isFinite);
       latestDriftMs = times.length > 1 ? (Math.max(...times) - Math.min(...times)) * 1000 : 0;
       maxObservedDriftMs = Math.max(maxObservedDriftMs, latestDriftMs);
+      if (correctionEnabled) maxDriftAfterCorrectionMs = Math.max(maxDriftAfterCorrectionMs, latestDriftMs);
+      applyDriftCorrection();
       renderMetrics();
     }
     raf = requestAnimationFrame(tick);
@@ -242,6 +270,7 @@ function pauseGroup() {
 function stopGroup() {
   if (!stems.length) return;
   stems.forEach(({audio}) => { audio.pause(); audio.currentTime = 0; });
+  resetPlaybackRates();
   playing = false;
   loading = false;
   position = 0;
@@ -269,10 +298,21 @@ function makeReport() {
     startEventSpreadMs: startEventSpreadMs == null ? null : Number(startEventSpreadMs.toFixed(1)),
     currentDriftMs: Number(latestDriftMs.toFixed(1)),
     maxObservedDriftMs: Number(maxObservedDriftMs.toFixed(1)),
+    correctionEnabled,
+    maxDriftAfterCorrectionMs: Number(maxDriftAfterCorrectionMs.toFixed(1)),
+    playbackRates: Object.fromEntries(stems.map(({channel,audio}) => [channel, Number(audio.playbackRate.toFixed(4))])),
     bufferEvents,
     stems: rows
   }, null, 2);
 }
+
+const correctionToggle = document.querySelector('#correction');
+correctionToggle.addEventListener('change', () => {
+  correctionEnabled = correctionToggle.checked;
+  if (!correctionEnabled) resetPlaybackRates();
+  writeLog('Drift correction ' + (correctionEnabled ? 'enabled' : 'disabled') + '.');
+  renderMetrics();
+});
 
 playButton.addEventListener('click', () => {
   if (playing) pauseGroup();
