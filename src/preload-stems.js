@@ -2,7 +2,10 @@ const cacheName = 'dreamer-stems-v1';
 const cacheLifetime = 24 * 60 * 60 * 1000;
 const playbackCacheWait = 250;
 const transferIdleTimeout = 20000;
-const recentByteLimit = 96 * 1024 * 1024;
+// Keep the in-memory Blob cache modest on touch devices.
+const recentByteLimit = matchMedia('(pointer: coarse)').matches
+  ? 24 * 1024 * 1024
+  : 96 * 1024 * 1024;
 
 export function stemUrl(track, stem) {
   const file = typeof stem === 'string' ? stem : stem.file;
