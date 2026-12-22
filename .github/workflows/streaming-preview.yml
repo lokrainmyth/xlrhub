@@ -1,0 +1,55 @@
+name: Streaming audio preview
+
+on:
+  push:
+    branches:
+      - streaming-audio-prototype
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: streaming-audio-preview
+  cancel-in-progress: true
+
+jobs:
+  validate-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out prototype
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/streaming-test.js
+          node --check src/tracks.js
+
+      - name: Prepare lightweight preview
+        run: |
+          mkdir -p dist/src dist/songs
+          cp streaming-test.html dist/index.html
+          cp src/streaming-test.js src/tracks.js dist/src/
+          cp -R songs/track-01 dist/songs/
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload preview
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy preview
+        id: deployment
+        uses: actions/deploy-pages@v4
