@@ -805,6 +805,7 @@ async function play() {
     pendingLoad.controller.abort();
     pendingLoad = undefined;
     loadingSession = undefined;
+    stopLoadingClock();
     buffers = undefined;
     duration = 0;
     updateTransport();
@@ -1193,6 +1194,7 @@ function selectTrack(index, { initial = false } = {}) {
   pendingLoad?.controller.abort();
   pendingLoad = undefined;
   loadingSession = undefined;
+  stopLoadingClock();
   updateTransport();
   buffers = undefined;
   position = duration = 0;
@@ -1227,6 +1229,7 @@ get('stop').onclick = () => {
   if (pendingLoad) revision++;
   pendingLoad?.controller.abort();
   pendingLoad = undefined;
+  stopLoadingClock();
   stopSources();
   position = 0;
   resetSketch();
@@ -1277,6 +1280,7 @@ function powerOff(overloaded = false) {
   pendingLoad?.controller.abort();
   pendingLoad = undefined;
   loadingSession = undefined;
+  stopLoadingClock();
   position = 0;
   stopSources();
   resetSketch();
