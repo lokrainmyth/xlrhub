@@ -718,6 +718,9 @@ function pauseStreamGroup() {
 function resumeStreamGroupIfReady() {
   if (!playing?.buffering) return;
   if (strips.some(strip => strip.file && strip.media?.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)) return;
+  for (const {strip} of buffers) {
+    strip.media.currentTime = Math.min(position, Number.isFinite(strip.media.duration) ? strip.media.duration : position);
+  }
   const start = context.currentTime;
   playing = {start, position};
   if (mode === 'pop-in') startConcert(start, position);
