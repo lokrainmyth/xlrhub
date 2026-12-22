@@ -730,21 +730,36 @@ function startSources() {
 async function loadStems(track, signal) {
   const recorded = strips.filter(strip => strip.file);
   if (!recorded.length) throw new Error('This track has no audio files');
+
+  // Mobile browsers have less headroom for simultaneous MP3 buffers and decoders.
+  // Keep the same AudioBuffer playback path, but stage downloads and decoding.
+  const mobile = matchMedia('(pointer: coarse)').matches;
+  const concurrency = mobile ? 1 : 2;
+  const entries = new Array(recorded.length);
+  let next = 0;
   let ready = 0;
-  const entries = await Promise.all(recorded.map(async strip => {
-    signal.throwIfAborted();
-    try {
-      const data = await stemPreloader.readStem(stemUrl(track, strip), signal, () => {});
+
+  async function prepareNext() {
+    for (;;) {
       signal.throwIfAborted();
-      const buffer = await context.decodeAudioData(data);
-      signal.throwIfAborted();
-      ready++;
-      status(`Preparing audio… ${ready}/${recorded.length} stems ready`);
-      return {strip, buffer, duration: buffer.duration};
-    } catch (error) {
-      throw new Error(`Audio unavailable: ${strip.file}`, {cause: error});
+      const index = next++;
+      if (index >= recorded.length) return;
+      const strip = recorded[index];
+      try {
+        const data = await stemPreloader.readStem(stemUrl(track, strip), signal, () => {});
+        signal.throwIfAborted();
+        const buffer = await context.decodeAudioData(data);
+        signal.throwIfAborted();
+        entries[index] = {strip, buffer, duration: buffer.duration};
+        ready++;
+        status(`Preparing audio… ${ready}/${recorded.length} stems ready`);
+      } catch (error) {
+        throw new Error(`Audio unavailable: ${strip.file}`, {cause: error});
+      }
     }
-  }));
+  }
+
+  await Promise.all(Array.from({length: Math.min(concurrency, recorded.length)}, prepareNext));
   signal.throwIfAborted();
   duration = Math.max(...entries.map(entry => entry.duration));
   return entries;
