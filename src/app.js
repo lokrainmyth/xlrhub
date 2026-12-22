@@ -684,11 +684,9 @@ function stopSources({preserveAmbient = false, preservePopIn = false} = {}) {
   if (!preservePopIn) popInCrowd?.stop();
   updateTransport();
   for (const strip of strips) {
+    strip.media?.pause();
     const nodes = strip.nodes;
     if (!nodes) continue;
-    try { nodes.source.stop(); } catch (error) {
-      if (error.name !== 'InvalidStateError') throw error;
-    }
     nodes.source.disconnect();
     nodes.gain.disconnect();
     strip.nodes = undefined;
@@ -708,73 +706,125 @@ function finishPlaybackIfReady() {
   status('Ended');
 }
 
-function attachStem(entry, late = false) {
-  if (!entry?.buffer || buffers.some(item => item.strip === entry.strip)) return;
-  buffers.push(entry);
-  duration = Math.max(duration, entry.buffer.duration);
-  if (!late || !playing) return;
-  const offset = currentPosition();
-  if (offset >= entry.buffer.duration) return;
-  const source = context.createBufferSource();
-  source.buffer = entry.buffer;
-  buildGraph(source, entry.strip);
-  source.onended = finishPlaybackIfReady;
-  applyMix();
-  source.start(context.currentTime + 0.025, offset);
+function pauseStreamGroup() {
+  if (!playing || playing.buffering) return;
+  const activeTimes = buffers.map(({strip}) => strip.media?.currentTime).filter(Number.isFinite);
+  position = activeTimes.length ? Math.min(...activeTimes) : currentPosition();
+  playing.buffering = true;
+  for (const strip of strips) strip.media?.pause();
+  status('Buffering audio…');
 }
 
-function startSources(leadTime = 0.06) {
-  if (!buffers?.length) return;
-  buffers.forEach(({ strip, buffer }) => {
-    if (position >= buffer.duration) return;
-    const source = context.createBufferSource();
-    source.buffer = buffer;
-    buildGraph(source, strip);
-    source.onended = finishPlaybackIfReady;
-  });
-  applyMix();
-  const start = context.currentTime + leadTime;
-  playing = { start, position };
+function resumeStreamGroupIfReady() {
+  if (!playing?.buffering) return;
+  if (strips.some(strip => strip.file && strip.media?.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)) return;
+  for (const {strip} of buffers) {
+    strip.media.currentTime = Math.min(position, Number.isFinite(strip.media.duration) ? strip.media.duration : position);
+  }
+  const start = context.currentTime;
+  playing = {start, position};
   if (mode === 'pop-in') startConcert(start, position);
-  for (const strip of strips) strip.nodes?.source.start(start, position);
+  for (const {strip} of buffers) {
+    strip.media.play().catch(() => {
+      if (!playing) return;
+      position = currentPosition();
+      stopSources();
+      status('Audio interrupted. Tap Play.');
+    });
+  }
+  ambientProcessor?.port.postMessage({type: 'transport', playing: true});
+  updateTransport();
+  status('Playing');
+}
+
+function startSources() {
+  if (!buffers?.length) return;
+  for (const {strip} of buffers) {
+    const media = strip.media;
+    if (!media) continue;
+    media.currentTime = Math.min(position, Number.isFinite(media.duration) ? media.duration : position);
+    if (!strip.audioSource) strip.audioSource = context.createMediaElementSource(media);
+    buildGraph(strip.audioSource, strip);
+  }
+  applyMix();
+  const start = context.currentTime;
+  playing = {start, position};
+  if (mode === 'pop-in') startConcert(start, position);
+  for (const {strip} of buffers) {
+    strip.media.play().catch(() => {
+      if (playing) {
+        position = currentPosition();
+        stopSources();
+        status('Audio interrupted. Tap Play.');
+      }
+    });
+  }
   ambientProcessor?.port.postMessage({type: 'transport', playing: true});
   updateTransport();
 }
 
-async function loadStems(track, signal, onReady) {
+async function loadStems(track, signal) {
   const recorded = strips.filter(strip => strip.file);
+  if (!recorded.length) throw new Error('This track has no audio files');
   let ready = 0;
-  const loadStrip = async strip => {
-    try {
-      const audio = await stemPreloader.readStem(stemUrl(track, strip), signal);
-      signal.throwIfAborted();
-      const buffer = await context.decodeAudioData(audio);
-      signal.throwIfAborted();
-      return { strip, buffer };
-    } catch (error) {
-      signal.throwIfAborted();
-      return { strip, error };
-    }
-  };
-  const entries = [];
-  let next = 0;
-  async function loadQueue() {
-    while (next < recorded.length) {
-      signal.throwIfAborted();
-      const strip = recorded[next++];
-      const entry = await loadStrip(strip);
-      signal.throwIfAborted();
-      if (entry.buffer) {
-        entries.push(entry);
-        ready++;
-        onReady(entry, ready === 1);
+  const entries = await Promise.all(recorded.map(strip => new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const media = strip.media = new Audio();
+    media.preload = 'auto';
+    media.playsInline = true;
+    media.addEventListener('waiting', pauseStreamGroup);
+    media.addEventListener('stalled', pauseStreamGroup);
+    media.addEventListener('canplay', resumeStreamGroupIfReady);
+    media.addEventListener('timeupdate', finishPlaybackIfReady);
+    media.addEventListener('ended', finishPlaybackIfReady);
+    media.addEventListener('error', () => {
+      if (!playing) return;
+      position = currentPosition();
+      stopSources();
+      status(`Audio unavailable: ${strip.file}`);
+    });
+    let settled = false;
+    const cleanup = () => {
+      media.removeEventListener('canplay', onReady);
+      media.removeEventListener('loadedmetadata', onMetadata);
+      media.removeEventListener('error', onError);
+    };
+    const onReady = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      ready++;
+      status(`Preparing audio… ${ready}/${recorded.length} stems ready`);
+      resolve({strip, media, duration: Number.isFinite(media.duration) ? media.duration : 0});
+    };
+    const onMetadata = () => {
+      if (Number.isFinite(media.duration)) duration = Math.max(duration, media.duration);
+    };
+    const onError = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Audio unavailable: ${strip.file}`));
+    };
+    const onAbort = () => {
+      media.pause();
+      media.removeAttribute('src');
+      media.load();
+      cleanup();
+      if (!settled) {
+        settled = true;
+        reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
       }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(4, recorded.length) }, loadQueue));
-  const failed = recorded.filter(strip => !entries.some(entry => entry.strip === strip));
-  if (failed.length) throw new Error(`Audio unavailable: ${failed.map(strip => strip.file).join(', ')}`);
-  if (!entries.length) throw new Error('This track has no audio files');
+    };
+    media.addEventListener('canplay', onReady, {once:true});
+    media.addEventListener('loadedmetadata', onMetadata);
+    media.addEventListener('error', onError, {once:true});
+    signal.addEventListener('abort', onAbort, {once:true});
+    media.src = stemUrl(track, strip);
+    media.load();
+  })));
+  signal.throwIfAborted();
+  duration = Math.max(...entries.map(entry => entry.duration));
   return entries;
 }
 
@@ -815,6 +865,7 @@ async function play() {
     startSources();
     status('Playing');
   } catch (error) {
+    request.controller.abort(error);
     if (version === revision) {
       stopSources();
       status(error.message || 'Audio playback failed');
@@ -835,35 +886,19 @@ async function prepareTrackAudio(signal, version) {
   if (buffers?.length) return true;
   buffers = [];
   duration = 0;
-  let resolveFirst, rejectFirst;
-  const firstReady = new Promise((resolve, reject) => {
-    resolveFirst = resolve;
-    rejectFirst = reject;
-  });
-  const session = {version};
-  loadingSession = session;
-  session.promise = loadStems(track, signal, (entry, first) => {
-    if (version !== revision) return;
-    attachStem(entry, !first);
-    if (first) resolveFirst(true);
-  }).then(() => {
-    if (loadingSession === session) loadingSession = undefined;
-    finishPlaybackIfReady();
-  }).catch(error => {
-    if (loadingSession === session) loadingSession = undefined;
-    if (!buffers.length) rejectFirst(error);
-    else status('Some audio unavailable');
-    finishPlaybackIfReady();
-  });
-  signal.addEventListener('abort', () => {
-    if (loadingSession === session) loadingSession = undefined;
-  }, {once:true});
-  await firstReady;
-  return version === revision && context.state === 'running';
+  const entries = await loadStems(track, signal);
+  signal.throwIfAborted();
+  if (version !== revision) return false;
+  buffers = entries;
+  duration = Math.max(...entries.map(entry => entry.duration));
+  if (context.state !== 'running') throw new Error('Audio interrupted. Tap Play.');
+  return true;
 }
 
 function currentPosition() {
-  return playing ? Math.min(duration, playing.position + Math.max(0, context.currentTime - playing.start)) : position;
+  if (!playing) return position;
+  if (playing.buffering) return position;
+  return Math.min(duration, playing.position + Math.max(0, context.currentTime - playing.start));
 }
 
 function stopPreview() {
@@ -874,11 +909,12 @@ function stopPreview() {
 
 function previewMix(from, speed, ambient = false) {
   if (context.state !== 'running' || context.currentTime < nextPreviewAt) return;
+  if (!buffers?.every(entry => entry.buffer)) return;
   const sampleRate = context.sampleRate;
   const length = Math.round(sampleRate * (ambient ? 0.12 : 0.080));
   const audio = context.createBuffer(2, length, sampleRate);
   for (const { strip, buffer } of buffers) {
-    if (!isAudible(strip) || (ambient && !ambientChannels.has(strip.instrument))) continue;
+    if (!buffer || !isAudible(strip) || (ambient && !ambientChannels.has(strip.instrument))) continue;
     for (let channel = 0; channel < 2; channel++) {
       const input = buffer.getChannelData(Math.min(channel, buffer.numberOfChannels - 1));
       const output = audio.getChannelData(channel);
@@ -1177,6 +1213,13 @@ function selectTrack(index, { initial = false } = {}) {
   finishJog(false);
   revision++;
   stopSources();
+  for (const strip of strips) {
+    strip.media?.removeAttribute('src');
+    strip.media?.load();
+    strip.media = undefined;
+    strip.audioSource?.disconnect();
+    strip.audioSource = undefined;
+  }
   selected = index;
   resetSketch();
   updateAmbientHarmony();
