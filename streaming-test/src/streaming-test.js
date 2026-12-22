@@ -159,6 +159,7 @@ async function startGroup() {
     say('Playing. Live drift is measured below; no automatic correction is applied.');
     maxObservedDriftMs = 0;
     maxDriftAfterCorrectionMs = 0;
+    lastCorrectionAt = 0;
     updateLoop();
   } catch (error) {
     say(error.message || 'Could not start audio.');
@@ -177,7 +178,6 @@ function handleWaiting(channel) {
   if (!playing || groupPausedForBuffer) return;
   groupPausedForBuffer = true;
   bufferEvents++;
-  resetPlaybackRates();
   const times = stems.map(({audio}) => audio.currentTime).filter(Number.isFinite);
   position = times.length ? Math.min(...times) : position;
   stems.forEach(({audio}) => audio.pause());
@@ -217,6 +217,9 @@ function renderMetrics() {
 
 function applyDriftCorrection() {
   if (!playing || !correctionEnabled || stems.length < 2) return;
+  const now = performance.now();
+  if (now - lastCorrectionAt < 250) return;
+  lastCorrectionAt = now;
   const referenceTime = stems[0].audio.currentTime;
   for (let i = 1; i < stems.length; i++) {
     const audio = stems[i].audio;
@@ -260,6 +263,7 @@ function pauseGroup() {
   const times = stems.map(({audio}) => audio.currentTime).filter(Number.isFinite);
   position = times.length ? Math.min(...times) : position;
   stems.forEach(({audio}) => audio.pause());
+  resetPlaybackRates();
   playing = false;
   cancelAnimationFrame(raf);
   playButton.textContent = 'RESUME';
