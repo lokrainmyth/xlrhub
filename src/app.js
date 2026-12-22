@@ -856,6 +856,7 @@ async function play() {
     startSources();
     status('Playing');
   } catch (error) {
+    request.controller.abort(error);
     if (version === revision) {
       stopSources();
       status(error.message || 'Audio playback failed');
@@ -1203,6 +1204,13 @@ function selectTrack(index, { initial = false } = {}) {
   finishJog(false);
   revision++;
   stopSources();
+  for (const strip of strips) {
+    strip.media?.removeAttribute('src');
+    strip.media?.load();
+    strip.media = undefined;
+    strip.audioSource?.disconnect();
+    strip.audioSource = undefined;
+  }
   selected = index;
   resetSketch();
   updateAmbientHarmony();
