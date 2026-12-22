@@ -718,7 +718,19 @@ function pauseStreamGroup() {
 function resumeStreamGroupIfReady() {
   if (!playing?.buffering) return;
   if (strips.some(strip => strip.file && strip.media?.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)) return;
-  startSources();
+  const start = context.currentTime;
+  playing = {start, position};
+  if (mode === 'pop-in') startConcert(start, position);
+  for (const {strip} of buffers) {
+    strip.media.play().catch(() => {
+      if (!playing) return;
+      position = currentPosition();
+      stopSources();
+      status('Audio interrupted. Tap Play.');
+    });
+  }
+  ambientProcessor?.port.postMessage({type: 'transport', playing: true});
+  updateTransport();
   status('Playing');
 }
 
