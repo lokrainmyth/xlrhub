@@ -28,6 +28,7 @@ let bufferEvents = 0;
 let latestDriftMs = 0;
 let maxDriftAfterCorrectionMs = 0;
 let syncTimer = 0;
+let lastCorrectionAt = 0;
 let correctionEnabled = true;
 const correctionGain = 0.035;
 const maxRateOffset = 0.015;
