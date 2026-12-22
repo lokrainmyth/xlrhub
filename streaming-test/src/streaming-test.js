@@ -1,3 +1,4 @@
+// Browser-side streaming prototype: native MP3 streaming, shared pause-on-buffer, and drift telemetry.
 import { tracks } from './tracks.js';
 
 const track = tracks[0];
