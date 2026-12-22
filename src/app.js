@@ -777,6 +777,12 @@ async function loadStems(track, signal) {
     media.addEventListener('canplay', resumeStreamGroupIfReady);
     media.addEventListener('timeupdate', finishPlaybackIfReady);
     media.addEventListener('ended', finishPlaybackIfReady);
+    media.addEventListener('error', () => {
+      if (!playing) return;
+      position = currentPosition();
+      stopSources();
+      status(`Audio unavailable: ${strip.file}`);
+    });
     let settled = false;
     const cleanup = () => {
       media.removeEventListener('canplay', onReady);
