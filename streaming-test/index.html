@@ -18,14 +18,16 @@
   .row { display:flex; align-items:center; gap:12px; }
   #time { min-width:110px; font-variant-numeric:tabular-nums; }
   .hint { font-size:13px; color:#9ea6ad; }
+  label { display:inline-flex; align-items:center; gap:8px; color:#d0d5d8; margin:8px 0; }
   .ok { color:#a8c99d; } .warn { color:#e0bd83; }
 </style>
 </head>
 <body>
 <h1>XLR HUB / STREAMING AUDIO TEST</h1>
-<p>Isolated prototype using the eight original MP3 stems from “Life is a dream”. No files are split or modified. This page tests progressive loading and timing; it does not replace the main mixer.</p>
+<p>Isolated prototype using the eight original MP3 stems from “Life is a dream”. No files are split or modified. This page tests progressive loading and timing, including experimental playback-rate drift correction; it does not replace the main mixer.</p>
 <div>
   <button id="play">PLAY</button><button id="stop">STOP</button><button id="copy">COPY TEST REPORT</button>
+  <label><input id="correction" type="checkbox" checked style="width:auto"> Enable drift correction (experimental)</label>
 </div>
 <div class="row"><span id="time">0:00 / —</span></div>
 <input id="seek" type="range" min="0" max="0" step="0.1" value="0" disabled>
