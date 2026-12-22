@@ -3,10 +3,12 @@ import { tracks } from './tracks.js';
 const track = tracks[0];
 const playButton = document.querySelector('#play');
 const stopButton = document.querySelector('#stop');
+const copyButton = document.querySelector('#copy');
 const seek = document.querySelector('#seek');
 const timeLabel = document.querySelector('#time');
 const status = document.querySelector('#status');
 const log = document.querySelector('#log');
+const metrics = document.querySelector('#metrics');
 
 let context;
 let master;
@@ -17,7 +19,12 @@ let position = 0;
 let duration = 0;
 let raf = 0;
 let groupPausedForBuffer = false;
-let lastStartSkew = null;
+let loadStartedAt = null;
+let firstPlayIssuedAt = null;
+let startEventSpreadMs = null;
+let maxObservedDriftMs = 0;
+let bufferEvents = 0;
+let latestDriftMs = 0;
 
 function say(message) { status.textContent = message; }
 function stamp() { return (performance.now() / 1000).toFixed(3) + 's'; }
@@ -25,6 +32,18 @@ function writeLog(message) { log.textContent = '[' + stamp() + '] ' + message + 
 function formatTime(value) {
   if (!Number.isFinite(value)) return '—';
   return Math.floor(value / 60) + ':' + String(Math.floor(value % 60)).padStart(2, '0');
+}
+function readyLabel(state) {
+  return ['nothing', 'metadata', 'current data', 'future data', 'enough data'][state] || 'unknown';
+}
+function bufferedAhead(audio) {
+  const now = audio.currentTime;
+  for (let i = 0; i < audio.buffered.length; i++) {
+    const start = audio.buffered.start(i);
+    const end = audio.buffered.end(i);
+    if (now >= start - 0.15 && now <= end) return Math.max(0, end - now);
+  }
+  return 0;
 }
 
 function makeUrl(stem) {
@@ -50,30 +69,25 @@ function initialize() {
     const gain = context.createGain();
     gain.gain.value = typeof definition === 'object' && definition.gain != null ? definition.gain : 1;
     source.connect(gain).connect(master);
-    audio.addEventListener('playing', () => {
-      const stem = stems.find(item => item.audio === audio);
-      if (stem) stem.startedAt = performance.now();
-    });
+    const stem = { channel, audio, gain, startedAt: null };
+    audio.addEventListener('playing', () => { stem.startedAt = performance.now(); });
     audio.addEventListener('waiting', () => handleWaiting(channel));
     audio.addEventListener('stalled', () => handleWaiting(channel));
     audio.addEventListener('error', () => {
       writeLog(channel + ' media error: ' + (audio.error?.message || audio.error?.code || 'unknown'));
       say('Audio error in ' + channel + '. See diagnostics.');
     });
-    return { channel, audio, gain, startedAt: null };
+    return stem;
   });
   writeLog('Created ' + stems.length + ' native audio streams. Metadata loading begins.');
+  renderMetrics();
 }
 
-function allReady() {
-  return stems.every(({audio}) => audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA);
-}
-
-function waitUntilReady(timeoutMs = 25000) {
+function waitUntilReady(timeoutMs = 30000) {
   const pending = stems.filter(({audio}) => audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
   if (!pending.length) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => finish(new Error('Timed out waiting for all stems to become playable')), timeoutMs);
+    const timer = setTimeout(() => finish(new Error('Timed out waiting for every stem to become playable (30 seconds)')), timeoutMs);
     let remaining = pending.length;
     const cleanups = [];
     function finish(error) {
@@ -87,7 +101,7 @@ function waitUntilReady(timeoutMs = 25000) {
         if (settled || audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
         settled = true;
         remaining--;
-        writeLog(channel + ' ready (' + remaining + ' streams still waiting)');
+        writeLog(channel + ' ready; ' + remaining + ' streams still waiting.');
         if (!remaining) finish();
       };
       const failed = () => {
@@ -109,6 +123,7 @@ async function startGroup() {
   if (!context) initialize();
   if (loading) return;
   loading = true;
+  loadStartedAt = performance.now();
   playButton.disabled = true;
   try {
     await context.resume();
@@ -116,46 +131,76 @@ async function startGroup() {
       audio.preload = 'auto';
       if (position > 0 && Number.isFinite(audio.duration)) audio.currentTime = Math.min(position, audio.duration);
     });
-    say('Loading enough audio to start all stems…');
-    const startedWaiting = performance.now();
+    say('Loading enough audio for all stems to start…');
     await waitUntilReady();
-    writeLog('All stems can play after ' + ((performance.now() - startedWaiting) / 1000).toFixed(2) + 's of readiness wait.');
+    writeLog('All stems reached HAVE_FUTURE_DATA after ' + ((performance.now() - loadStartedAt) / 1000).toFixed(2) + 's.');
     stems.forEach(({audio}) => { audio.currentTime = Math.min(position, audio.duration || position); });
     stems.forEach(stem => { stem.startedAt = null; });
-    const issuedAt = performance.now();
+    firstPlayIssuedAt = performance.now();
     const results = await Promise.all(stems.map(({audio}) => audio.play()));
+    await new Promise(resolve => setTimeout(resolve, 50));
     playing = true;
     groupPausedForBuffer = false;
     playButton.textContent = 'PAUSE';
-    const elapsed = performance.now() - issuedAt;
     const starts = stems.map(stem => stem.startedAt).filter(Number.isFinite);
-    const skew = starts.length > 1 ? Math.max(...starts) - Math.min(...starts) : 0;
-    writeLog('Issued play() to all ' + results.length + ' stems in one task; promises resolved in ' + elapsed.toFixed(1) + 'ms.');
-    writeLog('Observed playing-event start spread: ' + (starts.length === results.length ? skew.toFixed(1) + 'ms across ' + starts.length + ' stems' : 'not all events observed (' + starts.length + '/' + results.length + ')') + '.');
-    say('Playing. Watch the diagnostics for buffering and synchronization.');
-    lastStartSkew = null;
+    startEventSpreadMs = starts.length === results.length && starts.length > 1
+      ? Math.max(...starts) - Math.min(...starts) : null;
+    const readyToPlay = firstPlayIssuedAt - loadStartedAt;
+    const clickToPlay = (performance.now() - loadStartedAt);
+    writeLog('All play() promises resolved; ready-to-play wait was ' + (readyToPlay / 1000).toFixed(2) + 's.');
+    writeLog('Playing-event spread: ' + (startEventSpreadMs == null ? 'not fully measured' : startEventSpreadMs.toFixed(1) + 'ms across ' + starts.length + ' stems') + '.');
+    writeLog('All play() promises settled ' + clickToPlay.toFixed(0) + 'ms after the start request.');
+    say('Playing. Live drift is measured below; no automatic correction is applied.');
+    maxObservedDriftMs = 0;
     updateLoop();
   } catch (error) {
     say(error.message || 'Could not start audio.');
     writeLog('START FAILED: ' + (error.message || error));
     stems.forEach(({audio}) => audio.pause());
+    playing = false;
+    playButton.textContent = 'RETRY';
   } finally {
     loading = false;
     playButton.disabled = false;
+    renderMetrics();
   }
 }
 
 function handleWaiting(channel) {
   if (!playing || groupPausedForBuffer) return;
   groupPausedForBuffer = true;
+  bufferEvents++;
   const times = stems.map(({audio}) => audio.currentTime).filter(Number.isFinite);
   position = times.length ? Math.min(...times) : position;
   stems.forEach(({audio}) => audio.pause());
   playing = false;
   cancelAnimationFrame(raf);
-  say('Buffering on ' + channel + ' — paused the whole group to preserve alignment.');
+  say('Buffering on ' + channel + ' — paused the whole group.');
   writeLog(channel + ' buffered; paused all stems at about ' + position.toFixed(2) + 's.');
   playButton.textContent = 'RESUME';
+  renderMetrics();
+}
+
+function renderMetrics() {
+  const lines = [];
+  lines.push('Track: ' + track.title + ' | Native HTML audio streams: ' + stems.length);
+  lines.push('Start readiness wait: ' + (loadStartedAt == null ? 'not started' : 'recorded on each start'));
+  lines.push('Start-event spread: ' + (startEventSpreadMs == null ? 'not measured yet' : startEventSpreadMs.toFixed(1) + ' ms'));
+  lines.push('Current inter-stem drift: ' + latestDriftMs.toFixed(1) + ' ms');
+  lines.push('Maximum observed drift: ' + maxObservedDriftMs.toFixed(1) + ' ms');
+  lines.push('Group buffering events: ' + bufferEvents);
+  lines.push('');
+  for (const {channel, audio} of stems) {
+    const offset = stems.length ? (audio.currentTime - (stems[0]?.audio.currentTime || 0)) * 1000 : 0;
+    lines.push(
+      channel.padEnd(12) + ' ' +
+      formatTime(audio.currentTime).padEnd(6) +
+      ' | Δ ' + (Number.isFinite(offset) ? offset.toFixed(1) : '—').padStart(7) + ' ms' +
+      ' | buffer +' + bufferedAhead(audio).toFixed(1) + 's' +
+      ' | ' + readyLabel(audio.readyState)
+    );
+  }
+  metrics.textContent = lines.join('\n');
 }
 
 function updateLoop() {
@@ -171,12 +216,10 @@ function updateLoop() {
       seek.value = String(position);
       seek.disabled = !duration;
       timeLabel.textContent = formatTime(position) + ' / ' + formatTime(duration);
-      const offsets = stems.map(({audio}) => audio.currentTime - position);
-      const maxOffset = Math.max(...offsets.map(Math.abs));
-      if (maxOffset > 0.12 && lastStartSkew === null) {
-        lastStartSkew = maxOffset;
-        writeLog('SYNC WARNING: maximum stem offset reached ' + maxOffset.toFixed(3) + 's.');
-      }
+      const times = stems.map(({audio}) => audio.currentTime).filter(Number.isFinite);
+      latestDriftMs = times.length > 1 ? (Math.max(...times) - Math.min(...times)) * 1000 : 0;
+      maxObservedDriftMs = Math.max(maxObservedDriftMs, latestDriftMs);
+      renderMetrics();
     }
     raf = requestAnimationFrame(tick);
   };
@@ -185,25 +228,64 @@ function updateLoop() {
 
 function pauseGroup() {
   if (!stems.length) return;
-  position = stems[0].audio.currentTime || position;
+  const times = stems.map(({audio}) => audio.currentTime).filter(Number.isFinite);
+  position = times.length ? Math.min(...times) : position;
   stems.forEach(({audio}) => audio.pause());
   playing = false;
   cancelAnimationFrame(raf);
   playButton.textContent = 'RESUME';
   say('Paused at ' + formatTime(position) + '.');
+  renderMetrics();
+}
+
+function stopGroup() {
+  if (!stems.length) return;
+  stems.forEach(({audio}) => { audio.pause(); audio.currentTime = 0; });
+  playing = false;
+  loading = false;
+  position = 0;
+  cancelAnimationFrame(raf);
+  seek.value = '0';
+  playButton.textContent = 'PLAY';
+  say('Stopped. Press Play to run another measurement.');
+  renderMetrics();
+}
+
+function makeReport() {
+  const rows = stems.map(({channel, audio}) => ({
+    channel,
+    currentTime: Number(audio.currentTime.toFixed(3)),
+    readyState: readyLabel(audio.readyState),
+    bufferedAheadSeconds: Number(bufferedAhead(audio).toFixed(2))
+  }));
+  return JSON.stringify({
+    track: track.title,
+    browser: navigator.userAgent,
+    connection: navigator.connection ? {
+      effectiveType: navigator.connection.effectiveType,
+      downlink: navigator.connection.downlink
+    } : 'not exposed by browser',
+    startEventSpreadMs: startEventSpreadMs == null ? null : Number(startEventSpreadMs.toFixed(1)),
+    currentDriftMs: Number(latestDriftMs.toFixed(1)),
+    maxObservedDriftMs: Number(maxObservedDriftMs.toFixed(1)),
+    bufferEvents,
+    stems: rows
+  }, null, 2);
 }
 
 playButton.addEventListener('click', () => {
   if (playing) pauseGroup();
   else startGroup();
 });
-stopButton.addEventListener('click', () => {
-  pauseGroup();
-  position = 0;
-  stems.forEach(({audio}) => { audio.currentTime = 0; });
-  seek.value = '0';
-  playButton.textContent = 'PLAY';
-  say('Stopped.');
+stopButton.addEventListener('click', stopGroup);
+copyButton.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(makeReport());
+    say('Test report copied to clipboard.');
+  } catch {
+    say('Clipboard unavailable. Select and copy the measurements manually.');
+    log.textContent = makeReport() + '\n\n' + log.textContent;
+  }
 });
 seek.addEventListener('change', () => {
   position = Number(seek.value);
