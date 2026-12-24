@@ -5,6 +5,7 @@ on:
     branches: [audio-startup-optimization]
     paths:
       - 'src/**'
+      - 'tests/**'
       - '.github/workflows/audio-startup-check.yml'
   workflow_dispatch:
 
@@ -22,3 +23,4 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           find src -name '*.js' -print0 | xargs -0 -n1 node --check
+          node tests/preload-stems.test.mjs
