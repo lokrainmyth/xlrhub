@@ -1,5 +1,5 @@
 import { tracks } from './tracks.js';
-import { createStemPreloader, stemUrl } from './preload-stems.js?v=parallel-prefetch-final';
+import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-blob-fallback';
 
 const track = tracks[0];
 const get = id => document.getElementById(id);
@@ -70,7 +70,8 @@ async function prepare() {
     const recorded = Object.entries(track.stems);
     const entries = new Array(recorded.length);
     const mobile = matchMedia('(pointer: coarse)').matches;
-    const concurrency = mobile ? 3 : 6;
+    // Decode one large stem at a time on touch devices to limit iOS Safari memory spikes.
+    const concurrency = mobile ? 1 : 6;
     let next = 0;
     let ready = 0;
 
