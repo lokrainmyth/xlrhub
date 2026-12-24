@@ -149,6 +149,7 @@ function stopSources() {
   }
   sources = [];
   playing = undefined;
+  playButton.textContent = 'PLAY';
   cancelAnimationFrame(raf);
 }
 
@@ -171,6 +172,7 @@ function startSources() {
   }
 
   playing = { start: startAt, position };
+  playButton.textContent = 'PAUSE';
   scheduledStartSpreadMs = starts.length > 1
     ? (Math.max(...starts) - Math.min(...starts)) * 1000
     : 0;
@@ -184,6 +186,7 @@ async function playGroup() {
   if (playing) {
     position = currentPosition();
     stopSources();
+    timeLabel.textContent = formatTime(position) + ' / ' + formatTime(duration);
     say('Paused at ' + formatTime(position) + '.');
     renderMetrics();
     return;
@@ -205,6 +208,7 @@ function stopGroup() {
   stopSources();
   position = 0;
   seek.value = '0';
+  timeLabel.textContent = formatTime(0) + ' / ' + formatTime(duration);
   say(buffers.length ? 'Stopped.' : 'Not prepared yet.');
   renderMetrics();
 }
@@ -220,6 +224,7 @@ function updateLoop() {
     if (position >= duration) {
       stopSources();
       position = duration;
+      timeLabel.textContent = formatTime(position) + ' / ' + formatTime(duration);
       say('Ended.');
       renderMetrics();
       return;
