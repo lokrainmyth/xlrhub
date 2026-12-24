@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, 'navigator', {
   value: { onLine: true, connection: null }
 });
 globalThis.matchMedia = () => ({ matches: false });
-globalThis.document = { hidden: false, baseURI: 'https://example.test/' };
+globalThis.document = { hidden: false, baseURI: 'https://example.test/', addEventListener() {} };
 globalThis.window = { addEventListener() {} };
 globalThis.caches = { async open() { return cache; } };
 
