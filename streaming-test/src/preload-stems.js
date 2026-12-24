@@ -1,0 +1,277 @@
+const cacheName = 'dreamer-stems-v1';
+const cacheLifetime = 24 * 60 * 60 * 1000;
+const playbackCacheWait = 250;
+const transferIdleTimeout = 20000;
+// Keep the in-memory Blob cache modest on touch devices.
+const recentByteLimit = matchMedia('(pointer: coarse)').matches
+  ? 24 * 1024 * 1024
+  : 96 * 1024 * 1024;
+
+export function stemUrl(track, stem) {
+  const file = typeof stem === 'string' ? stem : stem.file;
+  const url = new URL(`../../songs/${track.folder}/${encodeURIComponent(file)}`, import.meta.url);
+  if (stem.revision) url.searchParams.set('v', stem.revision);
+  return url.href;
+}
+
+export function createStemPreloader(tracks) {
+  const remaining = tracks.map(track => new Set(
+    Object.values(track.stems).filter(Boolean).map(stem => stemUrl(track, stem))
+  ));
+  const connection = navigator.connection;
+  const mobile = matchMedia('(pointer: coarse)').matches;
+  const delay = mobile ? 650 : 250;
+  const concurrency = mobile ? 4 : 6;
+  const recent = new Map();
+  let recentBytes = 0;
+  let cache;
+  let storage;
+  let selected = 0;
+  let busy = false;
+  let storageFailed = false;
+  let timer;
+  const active = new Map();
+  const trackForUrl = new Map();
+  remaining.forEach((queue, index) => queue.forEach(url => trackForUrl.set(url, index)));
+
+  function openCache() {
+    return cache ??= Promise.resolve()
+      .then(() => globalThis.caches?.open(cacheName))
+      .then(opened => storage = opened)
+      .catch(() => undefined);
+  }
+
+  async function cachedStem(url) {
+    try {
+      const response = await (await openCache())?.match(url);
+      const date = Date.parse(response?.headers.get('date'));
+      if (response?.ok && Date.now() - date < cacheLifetime) return response;
+    } catch {
+      // A blocked or unavailable cache must not block audio playback.
+    }
+  }
+
+  function rememberStem(url, blob) {
+    recentBytes -= recent.get(url)?.size ?? 0;
+    recent.delete(url);
+    recent.set(url, blob);
+    recentBytes += blob.size;
+    while (recentBytes > recentByteLimit) {
+      const oldest = recent.keys().next().value;
+      recentBytes -= recent.get(oldest).size;
+      recent.delete(oldest);
+    }
+  }
+
+  async function storeStem(url, blob) {
+    try {
+      if (storage && !storageFailed) {
+        const headers = { date: new Date().toUTCString(), 'content-type': blob.type };
+        await storage.put(url, new Response(blob, { headers }));
+      }
+    } catch {
+      storageFailed = true;
+    }
+  }
+
+  async function downloadStem(url, signal, priority, onProgress) {
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      const controller = new AbortController();
+      const cancel = () => controller.abort(signal.reason);
+      signal.addEventListener('abort', cancel, { once: true });
+      let timer;
+      const waitForBytes = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(
+          new DOMException('No audio data received', 'TimeoutError')
+        ), transferIdleTimeout);
+      };
+      let reader;
+      try {
+        onProgress(0, attempt > 0);
+        waitForBytes();
+        const response = await fetch(url, {
+          signal: controller.signal, referrerPolicy: 'no-referrer', priority,
+          cache: attempt ? 'reload' : 'default'
+        });
+        if (!response.ok) throw new Error(String(response.status));
+        waitForBytes();
+        reader = response.body?.getReader();
+        if (!reader) {
+          const blob = await response.blob();
+          onProgress(blob.size, false);
+          return blob;
+        }
+
+        const chunks = [];
+        let received = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value.byteLength) continue;
+          chunks.push(value);
+          received += value.byteLength;
+          waitForBytes();
+          onProgress(received, false);
+        }
+        controller.signal.throwIfAborted();
+        return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
+      } catch (error) {
+        signal.throwIfAborted();
+        const failure = controller.signal.aborted ? controller.signal.reason : error;
+        if (attempt || (failure.name !== 'TimeoutError' && !(failure instanceof TypeError))) throw failure;
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', cancel);
+        reader?.releaseLock();
+      }
+    }
+  }
+
+  async function readStem(url, signal, onProgress) {
+    signal.throwIfAborted();
+    const recentBlob = recent.get(url);
+    if (recentBlob) {
+      rememberStem(url, recentBlob);
+      return recentBlob.arrayBuffer();
+    }
+
+    const background = active.get(url);
+    if (background) {
+      background.onProgress = onProgress;
+      onProgress(...background.progress);
+      const blob = await background.promise.catch(() => undefined);
+      background.onProgress = undefined;
+      signal.throwIfAborted();
+      if (blob) {
+        rememberStem(url, blob);
+        return blob.arrayBuffer();
+      }
+    }
+
+    const fromCache = cachedStem(url).then(response => response?.blob()).catch(() => undefined);
+    let deadline;
+    const timeLimit = new Promise(resolve => {
+      deadline = setTimeout(resolve, playbackCacheWait);
+    });
+    const cachedBlob = await Promise.race([fromCache, timeLimit]).finally(() => clearTimeout(deadline));
+    signal.throwIfAborted();
+    if (cachedBlob) {
+      rememberStem(url, cachedBlob);
+      remaining[trackForUrl.get(url)]?.delete(url);
+      return cachedBlob.arrayBuffer();
+    }
+
+    const blob = await downloadStem(url, signal, 'high', onProgress);
+    signal.throwIfAborted();
+    rememberStem(url, blob);
+    remaining[trackForUrl.get(url)]?.delete(url);
+    void storeStem(url, blob);
+    return blob.arrayBuffer();
+  }
+
+  function canPreload() {
+    return !busy && !storageFailed && !document.hidden && navigator.onLine
+      && !connection?.saveData && !['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
+  }
+
+  function nextPending() {
+    for (const url of remaining[selected]) {
+      if (!active.has(url)) return {trackIndex: selected, url};
+    }
+    if (remaining[selected].size) return undefined;
+    for (let trackIndex = 0; trackIndex < remaining.length; trackIndex++) {
+      if (trackIndex === selected) continue;
+      for (const url of remaining[trackIndex]) {
+        if (!active.has(url)) return {trackIndex, url};
+      }
+    }
+    return undefined;
+  }
+
+  function startPreload(trackIndex, url) {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const request = {
+      controller, trackIndex, url, progress: [0, false], onProgress: undefined
+    };
+    active.set(url, request);
+    request.promise = (async () => {
+      if (!await openCache()) {
+        storageFailed = true;
+        return undefined;
+      }
+      const cached = await cachedStem(url);
+      signal.throwIfAborted();
+      if (cached) return cached.blob();
+
+      const blob = await downloadStem(url, signal, 'low', (bytes, retrying) => {
+        request.progress = [bytes, retrying];
+        request.onProgress?.(bytes, retrying);
+      });
+      signal.throwIfAborted();
+      await storeStem(url, blob);
+      return blob;
+    })();
+
+    request.promise.then(blob => {
+      if (blob && !signal.aborted) remaining[trackIndex].delete(url);
+    }).catch(() => {
+      // Play can retry a failed background download on demand.
+    }).finally(() => {
+      if (active.get(url) === request) active.delete(url);
+      fillQueue();
+    });
+  }
+
+  function fillQueue() {
+    if (!canPreload()) return;
+    while (active.size < concurrency) {
+      const next = nextPending();
+      if (!next) return;
+      startPreload(next.trackIndex, next.url);
+    }
+  }
+
+  function schedule() {
+    if (timer !== undefined || !canPreload() || active.size >= concurrency) return;
+    if (!remaining.some(stems => stems.size)) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      fillQueue();
+    }, delay);
+  }
+
+  function refresh(priorityChanged = false) {
+    if (!canPreload() || priorityChanged) {
+      clearTimeout(timer);
+      timer = undefined;
+      // Keep selected-track downloads alive so Play can join them.
+      for (const request of active.values()) {
+        if (priorityChanged || !busy || request.trackIndex !== selected) {
+          request.controller.abort();
+        }
+      }
+    }
+    if (canPreload()) {
+      if (active.size) fillQueue();
+      else schedule();
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => refresh());
+  window.addEventListener('online', () => refresh());
+  window.addEventListener('offline', () => refresh());
+  connection?.addEventListener('change', () => refresh());
+
+  return {
+    readStem,
+    update(trackIndex, loading) {
+      const priorityChanged = selected !== trackIndex;
+      selected = trackIndex;
+      busy = loading;
+      refresh(priorityChanged);
+    }
+  };
+}
