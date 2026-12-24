@@ -215,13 +215,16 @@ export function createStemPreloader(tracks) {
       return blob;
     })();
 
+    let failed = false;
     request.promise.then(blob => {
       if (blob && !signal.aborted) remaining[trackIndex].delete(url);
     }).catch(() => {
+      failed = true;
       // Play can retry a failed background download on demand.
     }).finally(() => {
       if (active.get(url) === request) active.delete(url);
-      fillQueue();
+      if (failed) schedule();
+      else fillQueue();
     });
   }
 
