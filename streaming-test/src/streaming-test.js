@@ -267,7 +267,8 @@ function renderMetrics() {
   metrics.textContent = [
     'Track: ' + track.title,
     'Engine: Web Audio / AudioBufferSourceNode',
-    'Mode: ' + (singleStemMode ? 'ONE STEM ONLY' : 'ALL STEMS'),\n    'Decoded stems: ' + buffers.length + ' / ' + selectedStems.length,
+    'Mode: ' + (singleStemMode ? 'ONE STEM ONLY' : 'ALL STEMS'),
+    'Decoded stems: ' + buffers.length + ' / ' + selectedStems.length,
     'Preparation time: ' + (preparedAt == null ? 'not ready' : ((preparedAt - prepareStartedAt) / 1000).toFixed(2) + 's'),
     'Shared-clock start spread: ' + (scheduledStartSpreadMs == null ? 'not played yet' : scheduledStartSpreadMs.toFixed(3) + 'ms'),
     'AudioContext sample rate: ' + (context?.sampleRate ?? 'not initialized'),
