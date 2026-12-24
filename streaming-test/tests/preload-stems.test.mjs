@@ -13,7 +13,8 @@ Object.defineProperty(globalThis, 'navigator', {
   configurable: true,
   value: { onLine: true, connection: null }
 });
-globalThis.matchMedia = () => ({ matches: false });
+let coarsePointer = false;
+globalThis.matchMedia = () => ({ matches: coarsePointer });
 globalThis.document = { hidden: false, baseURI: 'https://example.test/', addEventListener() {} };
 globalThis.window = { addEventListener() {} };
 globalThis.caches = { async open() { return cache; } };
@@ -58,4 +59,26 @@ const decodedBytes = await Promise.all(urls.map(url =>
 assert.ok(decodedBytes.every(buffer => buffer.byteLength === 4), 'cached stems should be readable');
 assert.equal(fetchCount, 4, 'playback should reuse the prefetched files without duplicate downloads');
 
-process.stdout.write(`PASS: ${fetchCount} stems prefetched; peak parallel downloads: ${maxInFlight}.\\n`);
+assert.equal(fetchCount, 4, 'desktop prefetch should not redownload cached stems');
+
+coarsePointer = true;
+cacheEntries.clear();
+fetchCount = 0;
+maxInFlight = 0;
+const mobilePreloader = createStemPreloader([track]);
+mobilePreloader.update(0, false);
+await new Promise(resolve => setTimeout(resolve, 800));
+assert.equal(fetchCount, 0, 'mobile Safari should not start background prefetches');
+
+mobilePreloader.update(0, true);
+const mobileResults = [];
+for (const file of Object.values(track.stems)) {
+  mobileResults.push(await mobilePreloader.readStem(
+    stemUrl(track, file), new AbortController().signal, () => {}
+  ));
+}
+assert.ok(mobileResults.every(buffer => buffer.byteLength === 4), 'mobile Blob downloads should return valid audio data');
+assert.equal(fetchCount, 4, 'mobile should fetch each stem directly once');
+assert.equal(maxInFlight, 1, 'mobile preparation should remain sequential in the test harness');
+
+process.stdout.write('PASS: desktop parallel cache preload and mobile sequential Blob loading.\\n');
