@@ -2,7 +2,7 @@ const cacheName = 'dreamer-stems-v1';
 const cacheLifetime = 24 * 60 * 60 * 1000;
 const playbackCacheWait = 250;
 const transferIdleTimeout = 45000;
-const mobileSafariPath = matchMedia('(pointer: coarse)').matches;
+const isMobileSafari = () => matchMedia('(pointer: coarse)').matches;
 // Keep the in-memory Blob cache modest on touch devices.
 const recentByteLimit = matchMedia('(pointer: coarse)').matches
   ? 24 * 1024 * 1024
@@ -36,7 +36,7 @@ export function createStemPreloader(tracks) {
   remaining.forEach((queue, index) => queue.forEach(url => trackForUrl.set(url, index)));
 
   function openCache() {
-    if (mobileSafariPath) return Promise.resolve(undefined);
+    if (isMobileSafari()) return Promise.resolve(undefined);
     return cache ??= Promise.resolve()
       .then(() => globalThis.caches?.open(cacheName))
       .then(opened => storage = opened)
@@ -98,13 +98,13 @@ export function createStemPreloader(tracks) {
           referrerPolicy: 'no-referrer',
           cache: attempt ? 'reload' : 'default'
         };
-        if (!mobileSafariPath) requestOptions.priority = priority;
+        if (!isMobileSafari()) requestOptions.priority = priority;
         const response = await fetch(url, requestOptions);
         if (!response.ok) throw new Error(String(response.status));
         waitForBytes();
         // iOS Safari is more reliable consuming a complete Blob than a streamed
         // ReadableStream for several large audio files in parallel.
-        if (mobileSafariPath) {
+        if (isMobileSafari()) {
           const blob = await response.blob();
           controller.signal.throwIfAborted();
           onProgress(blob.size, false);
@@ -185,7 +185,7 @@ export function createStemPreloader(tracks) {
   }
 
   function canPreload() {
-    return !mobileSafariPath && !busy && !storageFailed && !document.hidden && navigator.onLine
+    return !isMobileSafari() && !busy && !storageFailed && !document.hidden && navigator.onLine
       && !connection?.saveData && !['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
   }
 
