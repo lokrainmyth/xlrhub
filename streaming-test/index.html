@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>XLR HUB · Streaming audio prototype</title>
+<title>XLR HUB · Synchronized audio test</title>
 <style>
   :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background:#17191c; color:#f1f1ed; }
   body { max-width:900px; margin:32px auto; padding:0 18px 48px; }
@@ -14,29 +14,27 @@
   button:disabled { opacity:.45; cursor:wait; }
   input { width:100%; accent-color:#d8d2ad; }
   #status { margin:16px 0 8px; color:#e0d9b6; min-height:1.5em; }
-  #log, #metrics { white-space:pre-wrap; overflow-wrap:anywhere; padding:14px; background:#202428; border-radius:8px; color:#bfc8ce; font:12px/1.55 ui-monospace,monospace; }
+  #metrics { white-space:pre-wrap; overflow-wrap:anywhere; padding:14px; background:#202428; border-radius:8px; color:#bfc8ce; font:12px/1.55 ui-monospace,monospace; }
   .row { display:flex; align-items:center; gap:12px; }
   #time { min-width:110px; font-variant-numeric:tabular-nums; }
   .hint { font-size:13px; color:#9ea6ad; }
-  label { display:inline-flex; align-items:center; gap:8px; color:#d0d5d8; margin:8px 0; }
-  .ok { color:#a8c99d; } .warn { color:#e0bd83; }
 </style>
 </head>
 <body>
-<h1>XLR HUB / STREAMING AUDIO TEST</h1>
-<p>Isolated prototype using the eight original MP3 stems from “Life is a dream”. No files are split or modified. This page tests progressive loading and timing, including experimental playback-rate drift correction; it does not replace the main mixer.</p>
+<h1>XLR HUB / SYNCHRONIZED AUDIO TEST</h1>
+<p>Isolated test using the original eight MP3 stems from “Life is a dream”. The files are not split or modified. Audio is decoded to Web Audio buffers, then every stem is scheduled against one shared clock. The main mixer is untouched.</p>
 <div>
-  <button id="play">PLAY</button><button id="stop">STOP</button><button id="copy">COPY TEST REPORT</button>
-  <label><input id="correction" type="checkbox" checked style="width:auto"> Enable drift correction (experimental)</label>
+  <button id="prepare">PREPARE AUDIO</button>
+  <button id="play" disabled>PLAY</button>
+  <button id="stop">STOP</button>
+  <button id="copy">COPY TEST REPORT</button>
 </div>
 <div class="row"><span id="time">0:00 / —</span></div>
 <input id="seek" type="range" min="0" max="0" step="0.1" value="0" disabled>
-<div id="status">Ready. Press Play to load only enough audio to begin.</div>
-<h2>LIVE MEASUREMENTS</h2>
-<pre id="metrics">Waiting for audio streams…</pre>
-<h2>EVENT LOG</h2>
-<pre id="log">Audio elements have not been initialized.</pre>
-<p class="hint">For a useful test, compare first start time, start-event spread and live maximum drift on a desktop browser and an iPhone. Repeat once with a slow network connection.</p>
+<div id="status">Warming the selected track files in the background…</div>
+<h2>PLAYBACK DIAGNOSTICS</h2>
+<pre id="metrics">Waiting for audio preparation…</pre>
+<p class="hint">Tap PREPARE AUDIO once. When all stems are decoded, press PLAY. This separates loading time from synchronized playback.</p>
 <script type="module" src="./src/streaming-test.js"></script>
 </body>
 </html>
