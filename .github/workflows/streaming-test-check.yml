@@ -22,4 +22,5 @@ jobs:
         run: |
           node --check streaming-test/src/streaming-test.js
           node --check streaming-test/src/preload-stems.js
+          node streaming-test/tests/preload-stems.test.mjs
           node --check streaming-test/src/tracks.js
