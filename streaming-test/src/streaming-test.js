@@ -90,7 +90,10 @@ async function prepare() {
           const data = await preloader.readStem(
             stemUrl(track, definition),
             loadController.signal,
-            () => {}
+            (bytes, retrying) => {
+              const mb = (bytes / (1024 * 1024)).toFixed(2);
+              say((singleStemMode ? 'ONE-STEM TEST · ' : '') + 'Downloading ' + channel + '… ' + mb + ' MB' + (retrying ? ' (retry)' : ''));
+            }
           );
           loadController.signal.throwIfAborted();
           const buffer = await context.decodeAudioData(data);
