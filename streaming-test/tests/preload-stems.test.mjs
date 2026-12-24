@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+const cacheEntries = new Map();
+const cache = {
+  async match(url) {
+    return cacheEntries.get(url)?.clone();
+  },
+  async put(url, response) {
+    cacheEntries.set(url, response.clone());
+  }
+};
+
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: { onLine: true, connection: null }
+});
+globalThis.matchMedia = () => ({ matches: false });
+globalThis.document = { hidden: false, baseURI: 'https://example.test/', addEventListener() {} };
+globalThis.window = { addEventListener() {} };
+globalThis.caches = { async open() { return cache; } };
+
+const { createStemPreloader, stemUrl } = await import('../src/preload-stems.js');
+
+let inFlight = 0;
+let maxInFlight = 0;
+let fetchCount = 0;
+globalThis.fetch = async () => {
+  fetchCount++;
+  inFlight++;
+  maxInFlight = Math.max(maxInFlight, inFlight);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  inFlight--;
+  return new Response(new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/mpeg' }));
+};
+
+const track = {
+  folder: 'test-track',
+  stems: {
+    bass: 'bass.mp3',
+    drums: 'drums.mp3',
+    guitar: 'guitar.mp3',
+    vocal: 'vocal.mp3'
+  }
+};
+const preloader = createStemPreloader([track]);
+preloader.update(0, false);
+
+// The selected track should be prefetched in parallel after the short startup delay.
+await new Promise(resolve => setTimeout(resolve, 450));
+assert.equal(fetchCount, 4, 'all selected-track stems should be prefetched');
+assert.ok(maxInFlight > 1, 'selected-track preloads should overlap');
+assert.ok(maxInFlight <= 6, 'desktop preload concurrency must stay within its limit');
+
+preloader.update(0, true);
+const urls = Object.values(track.stems).map(file => stemUrl(track, file));
+const decodedBytes = await Promise.all(urls.map(url =>
+  preloader.readStem(url, new AbortController().signal, () => {})
+));
+assert.ok(decodedBytes.every(buffer => buffer.byteLength === 4), 'cached stems should be readable');
+assert.equal(fetchCount, 4, 'playback should reuse the prefetched files without duplicate downloads');
+
+process.stdout.write(`PASS: ${fetchCount} stems prefetched; peak parallel downloads: ${maxInFlight}.\\n`);
