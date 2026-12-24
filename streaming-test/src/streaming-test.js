@@ -5,6 +5,9 @@ const track = tracks[0];
 const testMode = new URL(import.meta.url).searchParams.get('mode') || 'all';
 const singleStemMode = testMode === 'single';
 const fourStemMode = testMode === 'four';
+const requestedConcurrency = Number(new URL(import.meta.url).searchParams.get('concurrency'));
+const concurrencyOverride = Number.isInteger(requestedConcurrency) && requestedConcurrency > 0 ? Math.min(requestedConcurrency, 4) : null;
+const timingMode = new URL(import.meta.url).searchParams.get('timing') === '1';
 const recordedStems = Object.entries(track.stems);
 const selectedStems = singleStemMode ? recordedStems.slice(0, 1) : fourStemMode ? recordedStems.slice(0, 4) : recordedStems;
 const get = id => document.getElementById(id);
@@ -32,6 +35,7 @@ let preparePromise;
 let loadController;
 let prepareStartedAt;
 let preparedAt;
+let preparationTimings = [];
 let scheduledStartSpreadMs;
 let startLeadMs;
 let raf = 0;
@@ -76,7 +80,8 @@ async function prepare() {
     const entries = new Array(recorded.length);
     const mobile = matchMedia('(pointer: coarse)').matches;
     // Decode one large stem at a time on touch devices to limit iOS Safari memory spikes.
-    const concurrency = mobile ? 1 : 6;
+    const concurrency = concurrencyOverride ?? (mobile ? 1 : 6);
+    preparationTimings = new Array(recorded.length);
     let next = 0;
     let ready = 0;
 
@@ -89,6 +94,7 @@ async function prepare() {
         if (index >= recorded.length) return;
         const [channel, definition] = recorded[index];
         try {
+          const loadStartedAt = performance.now();
           const data = await preloader.readStem(
             stemUrl(track, definition),
             loadController.signal,
@@ -98,8 +104,12 @@ async function prepare() {
             }
           );
           loadController.signal.throwIfAborted();
+          const loadMs = performance.now() - loadStartedAt;
+          const decodeStartedAt = performance.now();
           const buffer = await context.decodeAudioData(data);
+          const decodeMs = performance.now() - decodeStartedAt;
           loadController.signal.throwIfAborted();
+          preparationTimings[index] = { channel, loadMs: Number(loadMs.toFixed(1)), decodeMs: Number(decodeMs.toFixed(1)) };
           entries[index] = {
             channel,
             buffer,
@@ -250,6 +260,8 @@ function makeReport() {
     engine: 'Web Audio AudioBufferSourceNode',
     sampleRate: context?.sampleRate ?? null,
     stemCount: buffers.length,
+    concurrencyUsed: concurrencyOverride ?? (matchMedia('(pointer: coarse)').matches ? 1 : 6),
+    preparationTimings,
     prepareDurationMs: prepareStartedAt != null && preparedAt != null
       ? Number((preparedAt - prepareStartedAt).toFixed(1)) : null,
     scheduledStartSpreadMs,
@@ -269,16 +281,18 @@ function renderMetrics() {
   metrics.textContent = [
     'Track: ' + track.title,
     'Engine: Web Audio / AudioBufferSourceNode',
-    'Mode: ' + (singleStemMode ? 'ONE STEM ONLY' : fourStemMode ? 'FOUR STEMS' : 'ALL STEMS'),
+    'Mode: ' + (singleStemMode ? 'ONE STEM ONLY' : fourStemMode ? 'FOUR STEMS' : 'ALL STEMS') + (concurrencyOverride ? ' · concurrency ' + concurrencyOverride : ''),
+    'Preparation concurrency: ' + (concurrencyOverride ?? (matchMedia('(pointer: coarse)').matches ? 1 : 6)),
     'Decoded stems: ' + buffers.length + ' / ' + selectedStems.length,
     'Preparation time: ' + (preparedAt == null ? 'not ready' : ((preparedAt - prepareStartedAt) / 1000).toFixed(2) + 's'),
     'Shared-clock start spread: ' + (scheduledStartSpreadMs == null ? 'not played yet' : scheduledStartSpreadMs.toFixed(3) + 'ms'),
     'AudioContext sample rate: ' + (context?.sampleRate ?? 'not initialized'),
     'Position: ' + formatTime(currentPosition()) + ' / ' + formatTime(duration),
     '',
-    ...buffers.map(({ channel, buffer }) =>
-      channel.padEnd(12) + ' ' + buffer.duration.toFixed(3) + 's | ' + buffer.numberOfChannels + ' channels'
-    )
+    ...buffers.map(({ channel, buffer }, index) => {
+      const timing = preparationTimings[index];
+      return channel.padEnd(12) + ' ' + buffer.duration.toFixed(3) + 's | ' + buffer.numberOfChannels + ' channels' + (timingMode && timing ? ' | load ' + (timing.loadMs / 1000).toFixed(2) + 's | decode ' + (timing.decodeMs / 1000).toFixed(2) + 's' : '');
+    })
   ].join('\n');
 }
 
