@@ -2,9 +2,11 @@ import { tracks } from './tracks.js';
 import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-blob-fallback-v2';
 
 const track = tracks[0];
-const singleStemMode = new URL(import.meta.url).searchParams.get('mode') === 'single';
+const testMode = new URL(import.meta.url).searchParams.get('mode') || 'all';
+const singleStemMode = testMode === 'single';
+const fourStemMode = testMode === 'four';
 const recordedStems = Object.entries(track.stems);
-const selectedStems = singleStemMode ? recordedStems.slice(0, 1) : recordedStems;
+const selectedStems = singleStemMode ? recordedStems.slice(0, 1) : fourStemMode ? recordedStems.slice(0, 4) : recordedStems;
 const get = id => document.getElementById(id);
 const prepareButton = get('prepare');
 const playButton = get('play');
@@ -125,7 +127,7 @@ async function prepare() {
       seek.disabled = false;
       playButton.disabled = false;
       playButton.textContent = 'PLAY';
-      say(singleStemMode ? 'SUCCESS: Bass.mp3 downloaded and decoded.' : 'Ready. All ' + buffers.length + ' stems decoded and synchronized for one shared start.');
+      say(singleStemMode ? 'SUCCESS: Bass.mp3 downloaded and decoded.' : fourStemMode ? 'SUCCESS: Four stems downloaded and decoded.' : 'Ready. All ' + buffers.length + ' stems decoded and synchronized for one shared start.');
       preloader.update(0, false);
       renderMetrics();
     } catch (error) {
@@ -267,7 +269,7 @@ function renderMetrics() {
   metrics.textContent = [
     'Track: ' + track.title,
     'Engine: Web Audio / AudioBufferSourceNode',
-    'Mode: ' + (singleStemMode ? 'ONE STEM ONLY' : 'ALL STEMS'),
+    'Mode: ' + (singleStemMode ? 'ONE STEM ONLY' : fourStemMode ? 'FOUR STEMS' : 'ALL STEMS'),
     'Decoded stems: ' + buffers.length + ' / ' + selectedStems.length,
     'Preparation time: ' + (preparedAt == null ? 'not ready' : ((preparedAt - prepareStartedAt) / 1000).toFixed(2) + 's'),
     'Shared-clock start spread: ' + (scheduledStartSpreadMs == null ? 'not played yet' : scheduledStartSpreadMs.toFixed(3) + 'ms'),
@@ -309,5 +311,5 @@ window.addEventListener('pagehide', () => {
   stopSources();
 });
 
-say(singleStemMode ? 'One-stem diagnostic ready. Only Bass.mp3 will be requested.' : 'Warming the selected track files in the background. Press PREPARE AUDIO to decode them.');
+say(singleStemMode ? 'One-stem diagnostic ready. Only Bass.mp3 will be requested.' : fourStemMode ? 'Four-stem diagnostic ready. Bass, Drums, FX and Guitar will be requested.' : 'Warming the selected track files in the background. Press PREPARE AUDIO to decode them.');
 renderMetrics();
