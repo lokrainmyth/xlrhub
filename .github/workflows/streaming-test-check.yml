@@ -21,4 +21,5 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check streaming-test/src/streaming-test.js
+          node --check streaming-test/src/preload-stems.js
           node --check streaming-test/src/tracks.js
