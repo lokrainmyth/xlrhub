@@ -114,6 +114,7 @@ async function prepare() {
       position = 0;
       seek.max = String(duration);
       seek.value = '0';
+      timeLabel.textContent = formatTime(0) + ' / ' + formatTime(duration);
       seek.disabled = false;
       playButton.disabled = false;
       playButton.textContent = 'PLAY';
