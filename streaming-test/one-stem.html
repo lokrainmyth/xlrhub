@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XLR HUB · One-stem mobile test</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;background:#17191c;color:#f1f1ed}
+body{max-width:760px;margin:32px auto;padding:0 18px 48px}
+h1{font-size:1.3rem;letter-spacing:.06em}
+p{color:#b8bdc2}
+button{padding:12px 18px;margin:8px 8px 8px 0;border:1px solid #737a80;border-radius:8px;background:#292e33;color:white;font:inherit}
+button:disabled{opacity:.45}
+#status{margin:16px 0;color:#e0d9b6;min-height:3em;overflow-wrap:anywhere}
+#metrics{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px;background:#202428;border-radius:8px;color:#bfc8ce;font:12px/1.55 ui-monospace,monospace}
+a{color:#c9d6e2}
+</style>
+</head>
+<body>
+<h1>XLR HUB / ONE-STEM TEST</h1>
+<p>This isolated test loads only the first stem of “Life is a dream” (Bass.mp3, approximately 5.4 MB). It uses the same GitHub Pages file path, fetch logic, and Web Audio decode path as the eight-stem test. The main mixer and eight-stem test are unchanged.</p>
+<button id="prepare">LOAD ONE STEM</button>
+<button id="play" disabled>PLAY</button>
+<button id="stop">STOP</button>
+<div id="status">Ready. Tap LOAD ONE STEM.</div>
+<h2>DIAGNOSTICS</h2>
+<pre id="metrics">Waiting…</pre>
+<p><a href="./">Return to eight-stem test</a></p>
+<script type="module" src="./src/streaming-test.js?mode=single&v=one-stem-diagnostic-1"></script>
+</body>
+</html>
