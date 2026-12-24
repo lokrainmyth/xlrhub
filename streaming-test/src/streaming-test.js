@@ -58,7 +58,13 @@ async function prepare() {
     prepareButton.disabled = true;
     playButton.disabled = true;
     ensureContext();
-    await context.resume();
+    try {
+      await context.resume();
+    } catch (error) {
+      prepareButton.disabled = false;
+      playButton.disabled = true;
+      throw error;
+    }
     preloader.update(0, true);
 
     const recorded = Object.entries(track.stems);
