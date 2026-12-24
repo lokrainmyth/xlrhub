@@ -2,6 +2,9 @@ import { tracks } from './tracks.js';
 import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-blob-fallback';
 
 const track = tracks[0];
+const singleStemMode = new URL(import.meta.url).searchParams.get('mode') === 'single';
+const recordedStems = Object.entries(track.stems);
+const selectedStems = singleStemMode ? recordedStems.slice(0, 1) : recordedStems;
 const get = id => document.getElementById(id);
 const prepareButton = get('prepare');
 const playButton = get('play');
@@ -67,7 +70,7 @@ async function prepare() {
     }
     preloader.update(0, true);
 
-    const recorded = Object.entries(track.stems);
+    const recorded = selectedStems;
     const entries = new Array(recorded.length);
     const mobile = matchMedia('(pointer: coarse)').matches;
     // Decode one large stem at a time on touch devices to limit iOS Safari memory spikes.
@@ -75,7 +78,7 @@ async function prepare() {
     let next = 0;
     let ready = 0;
 
-    say('Preparing audio… 0/' + recorded.length + ' stems');
+    say((singleStemMode ? 'ONE-STEM TEST · ' : '') + 'Preparing audio… 0/' + recorded.length + ' stems');
 
     async function worker() {
       for (;;) {
@@ -100,7 +103,7 @@ async function prepare() {
           ready++;
           say('Preparing audio… ' + ready + '/' + recorded.length + ' stems decoded');
         } catch (error) {
-          throw new Error('Could not prepare ' + channel + ': ' + (error.message || error));
+          throw new Error('Could not prepare ' + channel + ': ' + (error.name || 'Error') + ' — ' + (error.message || error));
         }
       }
     }
@@ -119,7 +122,7 @@ async function prepare() {
       seek.disabled = false;
       playButton.disabled = false;
       playButton.textContent = 'PLAY';
-      say('Ready. All ' + buffers.length + ' stems decoded and synchronized for one shared start.');
+      say(singleStemMode ? 'SUCCESS: Bass.mp3 downloaded and decoded.' : 'Ready. All ' + buffers.length + ' stems decoded and synchronized for one shared start.');
       preloader.update(0, false);
       renderMetrics();
     } catch (error) {
@@ -261,7 +264,7 @@ function renderMetrics() {
   metrics.textContent = [
     'Track: ' + track.title,
     'Engine: Web Audio / AudioBufferSourceNode',
-    'Decoded stems: ' + buffers.length + ' / ' + Object.keys(track.stems).length,
+    'Mode: ' + (singleStemMode ? 'ONE STEM ONLY' : 'ALL STEMS'),\n    'Decoded stems: ' + buffers.length + ' / ' + selectedStems.length,
     'Preparation time: ' + (preparedAt == null ? 'not ready' : ((preparedAt - prepareStartedAt) / 1000).toFixed(2) + 's'),
     'Shared-clock start spread: ' + (scheduledStartSpreadMs == null ? 'not played yet' : scheduledStartSpreadMs.toFixed(3) + 'ms'),
     'AudioContext sample rate: ' + (context?.sampleRate ?? 'not initialized'),
@@ -302,5 +305,5 @@ window.addEventListener('pagehide', () => {
   stopSources();
 });
 
-say('Warming the selected track files in the background. Press PREPARE AUDIO to decode them.');
+say(singleStemMode ? 'One-stem diagnostic ready. Only Bass.mp3 will be requested.' : 'Warming the selected track files in the background. Press PREPARE AUDIO to decode them.');
 renderMetrics();
