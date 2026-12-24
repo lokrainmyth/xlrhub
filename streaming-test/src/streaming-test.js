@@ -1,5 +1,5 @@
 import { tracks } from './tracks.js';
-import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-blob-fallback';
+import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-blob-fallback-v2';
 
 const track = tracks[0];
 const singleStemMode = new URL(import.meta.url).searchParams.get('mode') === 'single';
