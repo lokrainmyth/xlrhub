@@ -100,7 +100,7 @@ export function createStemPreloader(tracks) {
         };
         if (!isMobileSafari()) requestOptions.priority = priority;
         const response = await fetch(url, requestOptions);
-        if (!response.ok) throw new Error(String(response.status));
+        if (!response.ok) throw new Error('HTTP ' + response.status + ' ' + response.statusText);
         waitForBytes();
         // iOS Safari is more reliable consuming a complete Blob than a streamed
         // ReadableStream for several large audio files in parallel.
