@@ -1,7 +1,8 @@
 const cacheName = 'dreamer-stems-v1';
 const cacheLifetime = 24 * 60 * 60 * 1000;
 const playbackCacheWait = 250;
-const transferIdleTimeout = 20000;
+const transferIdleTimeout = 45000;
+const mobileSafariPath = matchMedia('(pointer: coarse)').matches;
 // Keep the in-memory Blob cache modest on touch devices.
 const recentByteLimit = matchMedia('(pointer: coarse)').matches
   ? 24 * 1024 * 1024
@@ -35,6 +36,7 @@ export function createStemPreloader(tracks) {
   remaining.forEach((queue, index) => queue.forEach(url => trackForUrl.set(url, index)));
 
   function openCache() {
+    if (mobileSafariPath) return Promise.resolve(undefined);
     return cache ??= Promise.resolve()
       .then(() => globalThis.caches?.open(cacheName))
       .then(opened => storage = opened)
@@ -91,12 +93,23 @@ export function createStemPreloader(tracks) {
       try {
         onProgress(0, attempt > 0);
         waitForBytes();
-        const response = await fetch(url, {
-          signal: controller.signal, referrerPolicy: 'no-referrer', priority,
+        const requestOptions = {
+          signal: controller.signal,
+          referrerPolicy: 'no-referrer',
           cache: attempt ? 'reload' : 'default'
-        });
+        };
+        if (!mobileSafariPath) requestOptions.priority = priority;
+        const response = await fetch(url, requestOptions);
         if (!response.ok) throw new Error(String(response.status));
         waitForBytes();
+        // iOS Safari is more reliable consuming a complete Blob than a streamed
+        // ReadableStream for several large audio files in parallel.
+        if (mobileSafariPath) {
+          const blob = await response.blob();
+          controller.signal.throwIfAborted();
+          onProgress(blob.size, false);
+          return blob;
+        }
         reader = response.body?.getReader();
         if (!reader) {
           const blob = await response.blob();
@@ -172,7 +185,7 @@ export function createStemPreloader(tracks) {
   }
 
   function canPreload() {
-    return !busy && !storageFailed && !document.hidden && navigator.onLine
+    return !mobileSafariPath && !busy && !storageFailed && !document.hidden && navigator.onLine
       && !connection?.saveData && !['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
   }
 
