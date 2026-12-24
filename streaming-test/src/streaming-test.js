@@ -1,5 +1,5 @@
 import { tracks } from './tracks.js';
-import { createStemPreloader, stemUrl } from './preload-stems.js';
+import { createStemPreloader, stemUrl } from './preload-stems.js?v=parallel-prefetch-final';
 
 const track = tracks[0];
 const get = id => document.getElementById(id);
