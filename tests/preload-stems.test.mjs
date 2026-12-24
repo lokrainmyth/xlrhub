@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { createStemPreloader } from '../src/preload-stems.js';
-
 const cacheEntries = new Map();
 const cache = {
   async match(url) {
@@ -19,6 +17,8 @@ globalThis.matchMedia = () => ({ matches: false });
 globalThis.document = { hidden: false, baseURI: 'https://example.test/' };
 globalThis.window = { addEventListener() {} };
 globalThis.caches = { async open() { return cache; } };
+
+const { createStemPreloader } = await import('../src/preload-stems.js');
 
 let inFlight = 0;
 let maxInFlight = 0;
