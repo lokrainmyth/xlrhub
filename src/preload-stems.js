@@ -177,9 +177,17 @@ export function createStemPreloader(tracks) {
   }
 
   function nextPending() {
-    if (remaining[selected].size) return {trackIndex: selected, url: remaining[selected].values().next().value};
-    const trackIndex = remaining.findIndex(queue => queue.size);
-    return trackIndex < 0 ? undefined : {trackIndex, url: remaining[trackIndex].values().next().value};
+    for (const url of remaining[selected]) {
+      if (!active.has(url)) return {trackIndex: selected, url};
+    }
+    if (remaining[selected].size) return undefined;
+    for (let trackIndex = 0; trackIndex < remaining.length; trackIndex++) {
+      if (trackIndex === selected) continue;
+      for (const url of remaining[trackIndex]) {
+        if (!active.has(url)) return {trackIndex, url};
+      }
+    }
+    return undefined;
   }
 
   function startPreload(trackIndex, url) {
@@ -222,10 +230,6 @@ export function createStemPreloader(tracks) {
     while (active.size < concurrency) {
       const next = nextPending();
       if (!next) return;
-      if (active.has(next.url)) {
-        remaining[next.trackIndex].delete(next.url);
-        continue;
-      }
       startPreload(next.trackIndex, next.url);
     }
   }
