@@ -67,10 +67,9 @@ function initialize() {
     audio.src = makeUrl(definition);
     const source = context.createMediaElementSource(audio);
     const gain = context.createGain();
-    const targetGain = typeof definition === 'object' && definition.gain != null ? definition.gain : 1;
-    gain.gain.value = 0;
+    gain.gain.value = typeof definition === 'object' && definition.gain != null ? definition.gain : 1;
     source.connect(gain).connect(master);
-    const stem = { channel, audio, gain, targetGain, startedAt: null, syncDelayMs: 0 };
+    const stem = { channel, audio, gain, startedAt: null };
     audio.addEventListener('playing', () => { stem.startedAt = performance.now(); });
     audio.addEventListener('waiting', () => handleWaiting(channel));
     audio.addEventListener('stalled', () => handleWaiting(channel));
@@ -128,10 +127,6 @@ async function startGroup() {
   playButton.disabled = true;
   try {
     await context.resume();
-    stems.forEach(({gain}) => {
-      gain.gain.cancelScheduledValues(context.currentTime);
-      gain.gain.setValueAtTime(0, context.currentTime);
-    });
     stems.forEach(({audio}) => {
       audio.preload = 'auto';
       if (position > 0 && Number.isFinite(audio.duration)) audio.currentTime = Math.min(position, audio.duration);
@@ -142,42 +137,20 @@ async function startGroup() {
     stems.forEach(({audio}) => { audio.currentTime = Math.min(position, audio.duration || position); });
     stems.forEach(stem => { stem.startedAt = null; });
     firstPlayIssuedAt = performance.now();
-    await Promise.all(stems.map(({audio}) => audio.play()));
-    const eventDeadline = performance.now() + 3000;
-    while (stems.some(stem => stem.startedAt == null) && performance.now() < eventDeadline) {
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
-    const missingStarts = stems.filter(stem => stem.startedAt == null);
-    if (missingStarts.length) throw new Error('Missing playing event for: ' + missingStarts.map(stem => stem.channel).join(', '));
-
-    // HTMLMediaElement.play() is not a sample-accurate group start. Keep every
-    // stream inaudible until it reaches the latest media position, then open
-    // its AudioContext gain at the matching shared timeline instant.
-    const latestMediaTime = Math.max(...stems.map(({audio}) => audio.currentTime));
-    const gateTime = context.currentTime + 0.15;
-    stems.forEach(stem => {
-      const delay = Math.max(0, latestMediaTime - stem.audio.currentTime);
-      stem.syncDelayMs = delay * 1000;
-      const audibleAt = gateTime + delay;
-      stem.gain.gain.cancelScheduledValues(context.currentTime);
-      stem.gain.gain.setValueAtTime(0, context.currentTime);
-      stem.gain.gain.setValueAtTime(0, audibleAt);
-      stem.gain.gain.linearRampToValueAtTime(stem.targetGain, audibleAt + 0.005);
-    });
+    const results = await Promise.all(stems.map(({audio}) => audio.play()));
+    await new Promise(resolve => setTimeout(resolve, 50));
     playing = true;
     groupPausedForBuffer = false;
     playButton.textContent = 'PAUSE';
     const starts = stems.map(stem => stem.startedAt).filter(Number.isFinite);
-    startEventSpreadMs = starts.length === stems.length && starts.length > 1
+    startEventSpreadMs = starts.length === results.length && starts.length > 1
       ? Math.max(...starts) - Math.min(...starts) : null;
-    const maxInitialAlignmentMs = Math.max(...stems.map(stem => stem.syncDelayMs));
     const readyToPlay = firstPlayIssuedAt - loadStartedAt;
     const clickToPlay = (performance.now() - loadStartedAt);
     writeLog('All play() promises resolved; ready-to-play wait was ' + (readyToPlay / 1000).toFixed(2) + 's.');
-    writeLog('Playing-event spread (diagnostic only): ' + (startEventSpreadMs == null ? 'not fully measured' : startEventSpreadMs.toFixed(1) + 'ms across ' + starts.length + ' stems') + '.');
-    writeLog('Initial media-position alignment window: ' + maxInitialAlignmentMs.toFixed(1) + 'ms; gains opened against one AudioContext clock.');
+    writeLog('Playing-event spread: ' + (startEventSpreadMs == null ? 'not fully measured' : startEventSpreadMs.toFixed(1) + 'ms across ' + starts.length + ' stems') + '.');
     writeLog('All play() promises settled ' + clickToPlay.toFixed(0) + 'ms after the start request.');
-    say('Playing with a shared AudioContext start gate. Live drift is measured below; ongoing clock drift is not yet corrected.');
+    say('Playing. Live drift is measured below; no automatic correction is applied.');
     maxObservedDriftMs = 0;
     updateLoop();
   } catch (error) {
@@ -296,7 +269,6 @@ function makeReport() {
     currentDriftMs: Number(latestDriftMs.toFixed(1)),
     maxObservedDriftMs: Number(maxObservedDriftMs.toFixed(1)),
     bufferEvents,
-    initialSyncDelaysMs: Object.fromEntries(stems.map(stem => [stem.channel, Number(stem.syncDelayMs.toFixed(1))])),
     stems: rows
   }, null, 2);
 }
