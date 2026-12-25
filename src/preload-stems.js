@@ -1,6 +1,7 @@
 const cacheName = 'dreamer-stems-v1';
 const cacheLifetime = 30 * 24 * 60 * 60 * 1000;
 const playbackCacheWait = 250;
+const cacheOperationTimeout = 1500;
 const transferIdleTimeout = 45000;
 const maxDownloadRetries = 2;
 const isTouchDevice = () => matchMedia('(pointer: coarse)').matches;
@@ -44,13 +45,25 @@ export function createStemPreloader(tracks) {
   }
 
   async function cachedStem(url) {
+    if (storageFailed) return undefined;
+    let timer;
     try {
-      const response = await (await openCache())?.match(url);
+      const lookup = (async () => (await openCache())?.match(url))();
+      const response = await Promise.race([
+        lookup,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new DOMException('Cache lookup timed out', 'TimeoutError')), cacheOperationTimeout);
+        })
+      ]);
       const date = Date.parse(response?.headers.get('date'));
       if (response?.ok && Date.now() - date < cacheLifetime) return response;
     } catch {
-      // A blocked or unavailable cache must not block audio playback.
+      // A blocked or unavailable cache must never block network playback.
+      storageFailed = true;
+    } finally {
+      clearTimeout(timer);
     }
+    return undefined;
   }
 
   function rememberStem(url, blob) {
@@ -69,7 +82,17 @@ export function createStemPreloader(tracks) {
     try {
       if (storage && !storageFailed) {
         const headers = { date: new Date().toUTCString(), 'content-type': blob.type };
-        await storage.put(url, new Response(blob, { headers }));
+        let timer;
+        try {
+          await Promise.race([
+            storage.put(url, new Response(blob, { headers })),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new DOMException('Cache write timed out', 'TimeoutError')), cacheOperationTimeout);
+            })
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
       }
     } catch {
       storageFailed = true;
