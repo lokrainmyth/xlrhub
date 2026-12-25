@@ -2,6 +2,7 @@ const cacheName = 'dreamer-stems-v1';
 const cacheLifetime = 30 * 24 * 60 * 60 * 1000;
 const playbackCacheWait = 250;
 const cacheOperationTimeout = 1500;
+const cacheWriteTimeout = 30000;
 const transferIdleTimeout = 45000;
 const maxDownloadRetries = 2;
 const isTouchDevice = () => matchMedia('(pointer: coarse)').matches;
@@ -33,6 +34,7 @@ export function createStemPreloader(tracks) {
   let busy = false;
   let storageFailed = false;
   let timer;
+  const pendingWrites = new Map();
   const active = new Map();
   const trackForUrl = new Map();
   remaining.forEach((queue, index) => queue.forEach(url => trackForUrl.set(url, index)));
@@ -87,7 +89,7 @@ export function createStemPreloader(tracks) {
           await Promise.race([
             storage.put(url, new Response(blob, { headers })),
             new Promise((_, reject) => {
-              timer = setTimeout(() => reject(new DOMException('Cache write timed out', 'TimeoutError')), cacheOperationTimeout);
+              timer = setTimeout(() => reject(new DOMException('Cache write timed out', 'TimeoutError')), cacheWriteTimeout);
             })
           ]);
         } finally {
@@ -97,6 +99,15 @@ export function createStemPreloader(tracks) {
     } catch {
       storageFailed = true;
     }
+  }
+
+  function persistStem(url, blob) {
+    const write = storeStem(url, blob);
+    pendingWrites.set(url, write);
+    void write.finally(() => {
+      if (pendingWrites.get(url) === write) pendingWrites.delete(url);
+    });
+    return write;
   }
 
   async function downloadStem(url, signal, priority, onProgress) {
@@ -226,10 +237,9 @@ export function createStemPreloader(tracks) {
     signal.throwIfAborted();
     rememberStem(url, blob);
     remaining[trackForUrl.get(url)]?.delete(url);
-    // Finish the local write before resolving playback so an immediate track
-    // switch can reuse the downloaded file from a fresh page session.
-    if (isTouchDevice()) await storeStem(url, blob);
-    else void storeStem(url, blob);
+    // Persist in the background: decoding and playback should not wait for
+    // Safari to finish writing a large Blob to Cache Storage.
+    void persistStem(url, blob);
     return blob.arrayBuffer();
   }
 
