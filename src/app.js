@@ -2,7 +2,7 @@ import { createPopIn } from './pop-in.js?v=concert-transport';
 import { albumCredits } from './credits.js';
 import { lyrics } from './lyrics.js';
 import { channels, tracks } from './tracks.js?v=dreamer-full-album';
-import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-cache-fallback-v4';
+import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-cache-async-v5';
 
 import { trackSketches } from './readout-sketches.js?v=readout-idle';
 import { createSailboatFrames } from './sailboat.js';
