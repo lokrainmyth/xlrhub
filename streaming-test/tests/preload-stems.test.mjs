@@ -107,4 +107,19 @@ const retryBytes = await retryPreloader.readStem(
 assert.equal(retryBytes.byteLength, 4, 'audio should load after a transient server error');
 assert.equal(retryFetchCount, 2, 'HTTP 503 should trigger one retry');
 
-process.stdout.write('PASS: persistent mobile cache reuse and transient HTTP retry.\\n');
+// A stalled Cache Storage open must fall back to a direct network download.
+globalThis.caches = { async open() { return new Promise(() => {}); } };
+let fallbackFetchCount = 0;
+globalThis.fetch = async () => {
+  fallbackFetchCount++;
+  return new Response(new Blob([new Uint8Array([9, 8, 7, 6])], {type: 'audio/mpeg'}));
+};
+const fallbackTrack = {folder: 'cache-timeout-track', stems: {vocal: 'vocal.mp3'}};
+const fallbackPreloader = createStemPreloader([fallbackTrack]);
+const fallbackBytes = await fallbackPreloader.readStem(
+  stemUrl(fallbackTrack, 'vocal.mp3'), new AbortController().signal, () => {}
+);
+assert.equal(fallbackBytes.byteLength, 4, 'network download should proceed when Cache Storage hangs');
+assert.equal(fallbackFetchCount, 1, 'a stalled cache must not prevent the network request');
+
+process.stdout.write('PASS: persistent mobile cache reuse, transient HTTP retry, and cache timeout fallback.\\n');
