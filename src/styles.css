@@ -993,3 +993,13 @@ main::after {
     clip-path: inset(50%);
   }
 }
+
+
+/* Short lyrics are presented as a centered verse; longer lyrics keep the rolling readout. */
+.lyrics-lines.is-short {
+  display: grid;
+  min-height: 100%;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+}

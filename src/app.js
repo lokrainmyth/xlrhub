@@ -282,7 +282,7 @@ document.addEventListener('visibilitychange', requestRender);
 function updateLyricsRoll() {
   if (activeReadout !== lyricsReadout) return;
   const { screen, content } = lyricsReadout;
-  const overflows = content.offsetHeight > screen.clientHeight;
+  const overflows = !content.classList.contains('is-short') && content.offsetHeight > screen.clientHeight;
   const distance = screen.clientHeight + content.offsetHeight;
   const manualScroll = overflows && reducedMotion.matches;
   const shouldAnimate = overflows && !manualScroll;
@@ -356,6 +356,8 @@ function showLyrics() {
     return;
   }
   lyricsText.textContent = words ?? 'Instrumental';
+  const lyricLines = lyricsText.textContent.trim().split(/\n+/).filter(Boolean);
+  lyricsText.classList.toggle('is-short', lyricLines.length <= 4);
   showReadout(lyricsReadout);
 }
 
@@ -772,11 +774,17 @@ function status(message) {
     ? Math.floor((performance.now() - loadingStartedAt) / 1000)
     : 0;
   const timedMessage = loadingStartedAt && message.startsWith('Preparing audio')
-    ? `${message} · ${elapsed}s`
+    ? `${message} · ${formatLoadingElapsed(elapsed)}`
     : message;
   get('status').textContent = driveOverloaded ? 'Press Power to restart' : timedMessage;
   get('status').classList.toggle('is-playing', message === 'Playing' && !driveOverloaded);
   requestRender();
+}
+
+function formatLoadingElapsed(totalSeconds) {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes ? `${minutes} min ${seconds} sec` : `${seconds} sec`;
 }
 
 function startLoadingClock() {
@@ -815,8 +823,11 @@ async function play() {
   const version = revision;
   const request = pendingLoad = {controller: new AbortController(), play: true};
   updateTransport();
-  startLoadingClock();
-  status('Preparing audio…');
+  const needsAudioLoad = !buffers?.length;
+  if (needsAudioLoad) {
+    startLoadingClock();
+    status('Preparing audio…');
+  }
   try {
     if (!await prepareTrackAudio(request.controller.signal, version)) return;
     if (position >= duration) {
