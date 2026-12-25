@@ -122,4 +122,29 @@ const fallbackBytes = await fallbackPreloader.readStem(
 assert.equal(fallbackBytes.byteLength, 4, 'network download should proceed when Cache Storage hangs');
 assert.equal(fallbackFetchCount, 1, 'a stalled cache must not prevent the network request');
 
-process.stdout.write('PASS: persistent mobile cache reuse, transient HTTP retry, and cache timeout fallback.\\n');
+// Large Cache Storage writes must not delay the initial audio preparation.
+const slowCacheEntries = new Map();
+const slowCache = {
+  async match(url) { return slowCacheEntries.get(url)?.clone(); },
+  async put(url, response) {
+    await new Promise(resolve => setTimeout(resolve, 1800));
+    slowCacheEntries.set(url, response.clone());
+  }
+};
+globalThis.caches = { async open() { return slowCache; } };
+globalThis.fetch = async () => new Response(
+  new Blob([new Uint8Array([1, 2, 3, 4])], {type: 'audio/mpeg'})
+);
+const slowWriteTrack = {folder: 'slow-cache-write-track', stems: {vocal: 'vocal.mp3'}};
+const slowWritePreloader = createStemPreloader([slowWriteTrack]);
+const slowWriteStarted = Date.now();
+const slowWriteBytes = await slowWritePreloader.readStem(
+  stemUrl(slowWriteTrack, 'vocal.mp3'), new AbortController().signal, () => {}
+);
+const slowWriteElapsed = Date.now() - slowWriteStarted;
+assert.equal(slowWriteBytes.byteLength, 4, 'audio data should be returned immediately');
+assert.ok(slowWriteElapsed < 1200, 'initial audio preparation must not wait for a slow cache write');
+await new Promise(resolve => setTimeout(resolve, 1900));
+assert.equal(slowCacheEntries.size, 1, 'the file should still be persisted after the background write completes');
+
+process.stdout.write('PASS: persistent cache, retry, cache timeout fallback, and non-blocking cache writes.\\n');
