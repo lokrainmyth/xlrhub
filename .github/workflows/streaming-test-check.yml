@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'streaming-test/**'
+      - 'src/**'
+      - 'index.html'
       - '.github/workflows/streaming-test-check.yml'
   workflow_dispatch:
 
@@ -19,12 +21,14 @@ jobs:
         with:
           sparse-checkout: |
             streaming-test
+            src
           sparse-checkout-cone-mode: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Check JavaScript syntax
         run: |
+          find src -name '*.js' -print0 | xargs -0 -n1 node --check
           node --check streaming-test/src/streaming-test.js
           node --check streaming-test/src/preload-stems.js
           node streaming-test/tests/preload-stems.test.mjs
