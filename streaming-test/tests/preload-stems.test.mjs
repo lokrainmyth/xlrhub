@@ -92,4 +92,19 @@ for (const file of Object.values(track.stems)) {
 }
 assert.equal(fetchCount, 4, 'a fresh mobile session should reuse Cache Storage without network downloads');
 
-process.stdout.write('PASS: desktop cache preload and mobile persistent Cache Storage reuse.\\n');
+// A transient server-side delivery error should be retried automatically.
+const retryTrack = {folder: 'retry-track', stems: {vocal: 'vocal.mp3'}};
+const retryPreloader = createStemPreloader([retryTrack]);
+let retryFetchCount = 0;
+globalThis.fetch = async () => {
+  retryFetchCount++;
+  if (retryFetchCount === 1) return new Response('Temporary overload', {status: 503});
+  return new Response(new Blob([new Uint8Array([5, 6, 7, 8])], {type: 'audio/mpeg'}));
+};
+const retryBytes = await retryPreloader.readStem(
+  stemUrl(retryTrack, 'vocal.mp3'), new AbortController().signal, () => {}
+);
+assert.equal(retryBytes.byteLength, 4, 'audio should load after a transient server error');
+assert.equal(retryFetchCount, 2, 'HTTP 503 should trigger one retry');
+
+process.stdout.write('PASS: persistent mobile cache reuse and transient HTTP retry.\\n');
