@@ -756,7 +756,7 @@ async function loadStems(track, signal) {
         ready++;
         status(`Preparing audio… ${ready}/${recorded.length} stems ready`);
       } catch (error) {
-        throw new Error(`Audio unavailable: ${strip.file}`, {cause: error});
+        throw new Error(`Audio unavailable: ${strip.file} (${error.message || 'unknown error'})`, {cause: error});
       }
     }
   }
