@@ -200,6 +200,11 @@ export function createStemPreloader(tracks) {
       return recentBlob.arrayBuffer();
     }
 
+    // If this URL was just downloaded and its disk write is still in flight,
+    // wait only when requesting that same file again (not during initial playback).
+    await pendingWrites.get(url);
+    signal.throwIfAborted();
+
     const background = active.get(url);
     if (background) {
       background.onProgress = onProgress;
