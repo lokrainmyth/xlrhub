@@ -1,7 +1,8 @@
 const cacheName = 'dreamer-stems-v1';
 const cacheLifetime = 24 * 60 * 60 * 1000;
 const playbackCacheWait = 250;
-const transferIdleTimeout = 20000;
+const transferIdleTimeout = 45000;
+const isTouchDevice = () => matchMedia('(pointer: coarse)').matches;
 // Keep the in-memory Blob cache modest on touch devices.
 const recentByteLimit = matchMedia('(pointer: coarse)').matches
   ? 24 * 1024 * 1024
@@ -19,7 +20,9 @@ export function createStemPreloader(tracks) {
     Object.values(track.stems).filter(Boolean).map(stem => stemUrl(track, stem))
   ));
   const connection = navigator.connection;
-  const delay = matchMedia('(pointer: coarse)').matches ? 1800 : 700;
+  const mobile = matchMedia('(pointer: coarse)').matches;
+  const delay = mobile ? 650 : 250;
+  const concurrency = mobile ? 4 : 6;
   const recent = new Map();
   let recentBytes = 0;
   let cache;
@@ -28,9 +31,12 @@ export function createStemPreloader(tracks) {
   let busy = false;
   let storageFailed = false;
   let timer;
-  let active;
+  const active = new Map();
+  const trackForUrl = new Map();
+  remaining.forEach((queue, index) => queue.forEach(url => trackForUrl.set(url, index)));
 
   function openCache() {
+    if (isTouchDevice()) return Promise.resolve(undefined);
     return cache ??= Promise.resolve()
       .then(() => globalThis.caches?.open(cacheName))
       .then(opened => storage = opened)
@@ -87,12 +93,23 @@ export function createStemPreloader(tracks) {
       try {
         onProgress(0, attempt > 0);
         waitForBytes();
-        const response = await fetch(url, {
-          signal: controller.signal, referrerPolicy: 'no-referrer', priority,
+        const requestOptions = {
+          signal: controller.signal,
+          referrerPolicy: 'no-referrer',
           cache: attempt ? 'reload' : 'default'
-        });
-        if (!response.ok) throw new Error(String(response.status));
+        };
+        if (!isTouchDevice()) requestOptions.priority = priority;
+        const response = await fetch(url, requestOptions);
+        if (!response.ok) throw new Error('HTTP ' + response.status + ' ' + response.statusText);
         waitForBytes();
+        // iOS Safari is more reliable consuming a complete Blob than a streamed
+        // ReadableStream for several large audio files in parallel.
+        if (isTouchDevice()) {
+          const blob = await response.blob();
+          controller.signal.throwIfAborted();
+          onProgress(blob.size, false);
+          return blob;
+        }
         reader = response.body?.getReader();
         if (!reader) {
           const blob = await response.blob();
@@ -133,16 +150,12 @@ export function createStemPreloader(tracks) {
       return recentBlob.arrayBuffer();
     }
 
-    const background = active?.url === url && active.download ? active : undefined;
+    const background = active.get(url);
     if (background) {
       background.onProgress = onProgress;
       onProgress(...background.progress);
-      let blob;
-      try {
-        blob = await background.download.catch(() => undefined);
-      } finally {
-        background.onProgress = undefined;
-      }
+      const blob = await background.promise.catch(() => undefined);
+      background.onProgress = undefined;
       signal.throwIfAborted();
       if (blob) {
         rememberStem(url, blob);
@@ -159,73 +172,108 @@ export function createStemPreloader(tracks) {
     signal.throwIfAborted();
     if (cachedBlob) {
       rememberStem(url, cachedBlob);
+      remaining[trackForUrl.get(url)]?.delete(url);
       return cachedBlob.arrayBuffer();
     }
 
     const blob = await downloadStem(url, signal, 'high', onProgress);
     signal.throwIfAborted();
     rememberStem(url, blob);
-    remaining[selected].delete(url);
+    remaining[trackForUrl.get(url)]?.delete(url);
     void storeStem(url, blob);
     return blob.arrayBuffer();
   }
 
   function canPreload() {
-    return !busy && !storageFailed && !document.hidden && navigator.onLine
+    return !isTouchDevice() && !busy && !storageFailed && !document.hidden && navigator.onLine
       && !connection?.saveData && !['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
   }
 
-  function schedule() {
-    if (timer !== undefined || active || !canPreload()) return;
-    if (!remaining.some(stems => stems.size)) return;
-    timer = setTimeout(preloadNext, delay);
+  function nextPending() {
+    for (const url of remaining[selected]) {
+      if (!active.has(url)) return {trackIndex: selected, url};
+    }
+    if (remaining[selected].size) return undefined;
+    for (let trackIndex = 0; trackIndex < remaining.length; trackIndex++) {
+      if (trackIndex === selected) continue;
+      for (const url of remaining[trackIndex]) {
+        if (!active.has(url)) return {trackIndex, url};
+      }
+    }
+    return undefined;
   }
 
-  async function preloadNext() {
-    timer = undefined;
-    if (!canPreload()) return;
-    const trackIndex = remaining[selected].size ? selected : remaining.findIndex(queue => queue.size);
-    if (trackIndex < 0) return;
-    const stems = remaining[trackIndex];
-    const url = stems.values().next().value;
+  function startPreload(trackIndex, url) {
     const controller = new AbortController();
     const signal = controller.signal;
-    const request = active = { controller, trackIndex, url };
-    try {
+    const request = {
+      controller, trackIndex, url, progress: [0, false], onProgress: undefined
+    };
+    active.set(url, request);
+    request.promise = (async () => {
       if (!await openCache()) {
         storageFailed = true;
-        return;
+        return undefined;
       }
       const cached = await cachedStem(url);
       signal.throwIfAborted();
-      if (!cached) {
-        request.download = downloadStem(url, signal, 'low', (bytes, retrying) => {
-          request.progress = [bytes, retrying];
-          request.onProgress?.(bytes, retrying);
-        });
-        const blob = await request.download;
-        signal.throwIfAborted();
-        await storeStem(url, blob);
-      }
-    } catch {
+      if (cached) return cached.blob();
+
+      const blob = await downloadStem(url, signal, 'low', (bytes, retrying) => {
+        request.progress = [bytes, retrying];
+        request.onProgress?.(bytes, retrying);
+      });
+      signal.throwIfAborted();
+      await storeStem(url, blob);
+      return blob;
+    })();
+
+    let failed = false;
+    request.promise.then(blob => {
+      if (blob && !signal.aborted) remaining[trackIndex].delete(url);
+    }).catch(() => {
+      failed = true;
       // Play can retry a failed background download on demand.
-    } finally {
-      if (!signal.aborted) stems.delete(url);
-      active = undefined;
-      schedule();
+    }).finally(() => {
+      if (active.get(url) === request) active.delete(url);
+      if (failed) schedule();
+      else fillQueue();
+    });
+  }
+
+  function fillQueue() {
+    if (!canPreload()) return;
+    while (active.size < concurrency) {
+      const next = nextPending();
+      if (!next) return;
+      startPreload(next.trackIndex, next.url);
     }
+  }
+
+  function schedule() {
+    if (timer !== undefined || !canPreload() || active.size >= concurrency) return;
+    if (!remaining.some(stems => stems.size)) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      fillQueue();
+    }, delay);
   }
 
   function refresh(priorityChanged = false) {
     if (!canPreload() || priorityChanged) {
       clearTimeout(timer);
       timer = undefined;
-      // Once playback starts, an active download for this song can serve Play.
-      if (priorityChanged || !busy || active?.trackIndex !== selected || !active?.download) {
-        active?.controller.abort();
+      // Keep selected-track downloads alive so Play can join them.
+      for (const request of active.values()) {
+        if (priorityChanged || !busy || request.trackIndex !== selected) {
+          request.controller.abort();
+        }
       }
     }
-    schedule();
+    if (canPreload()) {
+      if (active.size) fillQueue();
+      else schedule();
+    }
   }
 
   document.addEventListener('visibilitychange', () => refresh());
