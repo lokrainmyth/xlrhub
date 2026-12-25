@@ -2,6 +2,7 @@ const cacheName = 'dreamer-stems-v1';
 const cacheLifetime = 30 * 24 * 60 * 60 * 1000;
 const playbackCacheWait = 250;
 const transferIdleTimeout = 45000;
+const maxDownloadRetries = 2;
 const isTouchDevice = () => matchMedia('(pointer: coarse)').matches;
 // Keep the in-memory Blob cache modest on touch devices.
 const recentByteLimit = matchMedia('(pointer: coarse)').matches
@@ -99,7 +100,11 @@ export function createStemPreloader(tracks) {
         };
         if (!isTouchDevice()) requestOptions.priority = priority;
         const response = await fetch(url, requestOptions);
-        if (!response.ok) throw new Error('HTTP ' + response.status + ' ' + response.statusText);
+        if (!response.ok) {
+          const error = new Error('HTTP ' + response.status + ' ' + response.statusText);
+          error.status = response.status;
+          throw error;
+        }
         waitForBytes();
         // iOS Safari is more reliable consuming a complete Blob than a streamed
         // ReadableStream for several large audio files in parallel.
@@ -132,7 +137,19 @@ export function createStemPreloader(tracks) {
       } catch (error) {
         signal.throwIfAborted();
         const failure = controller.signal.aborted ? controller.signal.reason : error;
-        if (attempt || (failure.name !== 'TimeoutError' && !(failure instanceof TypeError))) throw failure;
+        const retryableStatus = [408, 425, 429].includes(failure.status)
+          || (failure.status >= 500 && failure.status <= 599);
+        const retryable = failure.name === 'TimeoutError' || failure instanceof TypeError || retryableStatus;
+        if (!retryable || attempt >= maxDownloadRetries) throw failure;
+        await new Promise((resolve, reject) => {
+          const retryTimer = setTimeout(resolve, 500 * (2 ** attempt));
+          const abortRetry = () => {
+            clearTimeout(retryTimer);
+            reject(signal.reason);
+          };
+          signal.addEventListener('abort', abortRetry, { once: true });
+          if (signal.aborted) abortRetry();
+        });
       } finally {
         clearTimeout(timer);
         signal.removeEventListener('abort', cancel);
