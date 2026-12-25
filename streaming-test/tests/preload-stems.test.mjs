@@ -80,5 +80,16 @@ for (const file of Object.values(track.stems)) {
 assert.ok(mobileResults.every(buffer => buffer.byteLength === 4), 'mobile Blob downloads should return valid audio data');
 assert.equal(fetchCount, 4, 'mobile should fetch each stem directly once');
 assert.equal(maxInFlight, 1, 'mobile preparation should remain sequential in the test harness');
+assert.equal(cacheEntries.size, 4, 'mobile downloads should be persisted in Cache Storage');
 
-process.stdout.write('PASS: desktop parallel cache preload and mobile sequential Blob loading.\\n');
+// A fresh page session should reuse the persistent mobile cache without fetching.
+const reopenedMobilePreloader = createStemPreloader([track]);
+for (const file of Object.values(track.stems)) {
+  const bytes = await reopenedMobilePreloader.readStem(
+    stemUrl(track, file), new AbortController().signal, () => {}
+  );
+  assert.equal(bytes.byteLength, 4, 'persisted mobile stems should remain readable');
+}
+assert.equal(fetchCount, 4, 'a fresh mobile session should reuse Cache Storage without network downloads');
+
+process.stdout.write('PASS: desktop cache preload and mobile persistent Cache Storage reuse.\\n');
