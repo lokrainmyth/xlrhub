@@ -2,7 +2,7 @@ import { createPopIn } from './pop-in.js?v=concert-transport';
 import { albumCredits } from './credits.js';
 import { lyrics } from './lyrics.js';
 import { channels, tracks } from './tracks.js?v=dreamer-full-album';
-import { createStemPreloader, stemUrl } from './preload-stems.js?v=transfer-progress';
+import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-blob-stems-v1';
 
 import { trackSketches } from './readout-sketches.js?v=readout-idle';
 import { createSailboatFrames } from './sailboat.js';
@@ -733,10 +733,10 @@ async function loadStems(track, signal) {
   const recorded = strips.filter(strip => strip.file);
   if (!recorded.length) throw new Error('This track has no audio files');
 
-  // Fetch and decode several stems at once. A single worker made mobile startup
-  // unnecessarily serial; keep mobile conservative to limit decoder/memory pressure.
+  // Match the tested iPhone path: two concurrent Blob downloads and decodes
+  // keep memory pressure controlled while avoiding serial stem loading.
   const mobile = matchMedia('(pointer: coarse)').matches;
-  const concurrency = mobile ? 3 : 6;
+  const concurrency = mobile ? 2 : 6;
   const entries = new Array(recorded.length);
   let next = 0;
   let ready = 0;
