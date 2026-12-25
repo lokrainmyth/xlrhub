@@ -1,5 +1,5 @@
 const cacheName = 'dreamer-stems-v1';
-const cacheLifetime = 24 * 60 * 60 * 1000;
+const cacheLifetime = 30 * 24 * 60 * 60 * 1000;
 const playbackCacheWait = 250;
 const transferIdleTimeout = 45000;
 const isTouchDevice = () => matchMedia('(pointer: coarse)').matches;
@@ -36,7 +36,6 @@ export function createStemPreloader(tracks) {
   remaining.forEach((queue, index) => queue.forEach(url => trackForUrl.set(url, index)));
 
   function openCache() {
-    if (isTouchDevice()) return Promise.resolve(undefined);
     return cache ??= Promise.resolve()
       .then(() => globalThis.caches?.open(cacheName))
       .then(opened => storage = opened)
@@ -164,11 +163,18 @@ export function createStemPreloader(tracks) {
     }
 
     const fromCache = cachedStem(url).then(response => response?.blob()).catch(() => undefined);
-    let deadline;
-    const timeLimit = new Promise(resolve => {
-      deadline = setTimeout(resolve, playbackCacheWait);
-    });
-    const cachedBlob = await Promise.race([fromCache, timeLimit]).finally(() => clearTimeout(deadline));
+    let cachedBlob;
+    if (isTouchDevice()) {
+      // On touch devices, wait for the persistent cache lookup before fetching.
+      // This avoids downloading a second copy while Cache Storage is opening.
+      cachedBlob = await fromCache;
+    } else {
+      let deadline;
+      const timeLimit = new Promise(resolve => {
+        deadline = setTimeout(resolve, playbackCacheWait);
+      });
+      cachedBlob = await Promise.race([fromCache, timeLimit]).finally(() => clearTimeout(deadline));
+    }
     signal.throwIfAborted();
     if (cachedBlob) {
       rememberStem(url, cachedBlob);
@@ -180,7 +186,10 @@ export function createStemPreloader(tracks) {
     signal.throwIfAborted();
     rememberStem(url, blob);
     remaining[trackForUrl.get(url)]?.delete(url);
-    void storeStem(url, blob);
+    // Finish the local write before resolving playback so an immediate track
+    // switch can reuse the downloaded file from a fresh page session.
+    if (isTouchDevice()) await storeStem(url, blob);
+    else void storeStem(url, blob);
     return blob.arrayBuffer();
   }
 
