@@ -19,7 +19,7 @@ globalThis.document = { hidden: false, baseURI: 'https://example.test/', addEven
 globalThis.window = { addEventListener() {} };
 globalThis.caches = { async open() { return cache; } };
 
-const { createStemPreloader, stemUrl } = await import('../src/preload-stems.js');
+const { createStemPreloader, stemUrl } = await import('../../src/preload-stems.js');
 
 let inFlight = 0;
 let maxInFlight = 0;
