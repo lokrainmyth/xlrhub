@@ -1005,28 +1005,31 @@ main::after {
 }
 
 
-/* Compact mobile dial-up indicator: icons sit inline before the status text. */
+/* Clear, bold modem-to-Earth loading indicator on touch devices. */
 .modem { display: none; }
 @media (pointer: coarse) {
   .modem:not([hidden]) {
     display: inline-flex;
-    width: 43px;
-    height: 16px;
-    vertical-align: -3px;
-    margin-inline-end: 4px;
-    color: #b6cba8;
+    width: 68px;
+    height: 24px;
+    vertical-align: -5px;
+    margin-inline-end: 5px;
+    color: #c4d9b7;
   }
-  .modem-scene { display: block; width: 43px; height: 16px; overflow: visible; }
-  .modem-box rect { fill: #202b2a; stroke: #b6cba8; stroke-width: .8; }
-  .modem-box path { fill: none; stroke: #718b78; stroke-width: .65; }
-  .modem-box .modem-led { fill: #e8c879; }
+  .modem-scene { display: block; width: 68px; height: 24px; overflow: visible; }
+  .modem-box rect { fill: #202b2a; stroke: #d0e0c3; stroke-width: 1.8; }
+  .modem-box path { fill: none; stroke: #b6cba8; stroke-width: 1.8; stroke-linecap: round; }
+  .modem-box .modem-panel { stroke: #8fa88e; stroke-width: 1.4; }
+  .modem-box .modem-base { stroke: #d0e0c3; stroke-width: 2; }
+  .modem-box .modem-led { fill: #f0d17f; stroke: #202b2a; stroke-width: .5; }
   .modem-cable {
-    fill: none; stroke: #b6cba8; stroke-width: 1;
-    stroke-dasharray: 1.6 2.2; stroke-linecap: round;
+    fill: none; stroke: #d0e0c3; stroke-width: 2.2;
+    stroke-dasharray: 2.2 3; stroke-linecap: round;
     animation: modem-data .48s linear infinite;
   }
-  .modem-earth circle { fill: #1c2a2a; stroke: #b6cba8; stroke-width: .8; }
-  .modem-earth path { fill: none; stroke: #7e9e89; stroke-width: .55; }
+  .modem-earth circle { fill: #20302b; stroke: #d0e0c3; stroke-width: 1.8; }
+  .modem-earth .modem-land { fill: #9ab995; stroke: #c7d9bb; stroke-width: .7; stroke-linejoin: round; }
+  .modem-earth .modem-grid { fill: none; stroke: #b6cba8; stroke-width: 1.1; }
 }
-@keyframes modem-data { to { stroke-dashoffset: -7.6; } }
+@keyframes modem-data { to { stroke-dashoffset: -10.4; } }
 @media (prefers-reduced-motion: reduce) { .modem-cable { animation: none !important; } }
