@@ -735,10 +735,9 @@ async function loadStems(track, signal) {
   const recorded = strips.filter(strip => strip.file);
   if (!recorded.length) throw new Error('This track has no audio files');
 
-  // Match the tested iPhone path: two concurrent Blob downloads and decodes
-  // keep memory pressure controlled while avoiding serial stem loading.
+  // Three concurrent Blob downloads on phones; desktop remains at six.
   const mobile = matchMedia('(pointer: coarse)').matches;
-  const concurrency = mobile ? 2 : 6;
+  const concurrency = mobile ? 3 : 6;
   const entries = new Array(recorded.length);
   let next = 0;
   let ready = 0;
@@ -787,6 +786,8 @@ function status(message) {
     : message;
   get('status').textContent = driveOverloaded ? 'Press Power to restart' : timedMessage;
   get('status').classList.toggle('is-playing', message === 'Playing' && !driveOverloaded);
+  const modem = get('modem');
+  if (modem) modem.hidden = !(loadingStartedAt && message.startsWith('Preparing audio') && touchScreen.matches);
   requestRender();
 }
 

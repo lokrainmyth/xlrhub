@@ -22,8 +22,8 @@
   <meta name="twitter:image" content="https://lokrainmyth.com/xlrhub/xlrhub-mixer-social.jpg">
   <meta name="twitter:image:alt" content="The Dreamer mixer with a pixel-art display, a silver jog wheel, and two rows of instrument pads.">
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-xlrhub.png?v=high-contrast-1">
-  <link rel="stylesheet" href="src/styles.css?v=lyrics-center-dec-2026">
-  <script type="module" src="src/app.js?v=ui-polish-dec-2026"></script>
+  <link rel="stylesheet" href="src/styles.css?v=retro-modem-loading-v1">
+  <script type="module" src="src/app.js?v=retro-modem-loading-v1"></script>
 </head>
 <body>
   <main>
@@ -49,6 +49,26 @@
               <span id="trackNumber">01 / 05</span>
               <h2 id="trackTitle">Life is a dream</h2>
               <p id="status" role="status">Press Power</p>
+              <div id="modem" class="modem" aria-hidden="true" hidden>
+                <svg class="modem-scene" viewBox="0 0 220 54" focusable="false">
+                  <g class="modem-cable" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M66 31 C88 31 84 14 111 14 S138 31 158 31"/>
+                    <path d="M151 25l7 6-7 6"/>
+                  </g>
+                  <g class="modem-box">
+                    <rect x="4" y="12" width="62" height="32" rx="3"/>
+                    <path d="M11 20h48M11 36h48" />
+                    <circle class="modem-led" cx="15" cy="29" r="2.2"/>
+                    <circle cx="23" cy="29" r="2.2"/>
+                    <path d="M29 29h25"/>
+                  </g>
+                  <g class="modem-earth">
+                    <circle cx="183" cy="27" r="21"/>
+                    <path d="M163 24h40M183 6c-8 8-8 34 0 42M183 6c8 8 8 34 0 42M165 16h36M165 38h36"/>
+                  </g>
+                </svg>
+                <span>CONNECTING TO THE INTERNET…</span>
+              </div>
             </div>
             <div class="creators-readout">
               <div class="readout-idle" aria-hidden="true">
