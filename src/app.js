@@ -735,9 +735,9 @@ async function loadStems(track, signal) {
   const recorded = strips.filter(strip => strip.file);
   if (!recorded.length) throw new Error('This track has no audio files');
 
-  // Three concurrent Blob downloads on phones; desktop remains at six.
+  // Two concurrent Blob downloads on phones; desktop remains at six.
   const mobile = matchMedia('(pointer: coarse)').matches;
-  const concurrency = mobile ? 3 : 6;
+  const concurrency = mobile ? 2 : 6;
   const entries = new Array(recorded.length);
   let next = 0;
   let ready = 0;
