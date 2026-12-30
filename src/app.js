@@ -2,7 +2,7 @@ import { createPopIn } from './pop-in.js?v=concert-transport';
 import { albumCredits } from './credits.js';
 import { lyrics } from './lyrics.js';
 import { channels, tracks } from './tracks.js?v=dreamer-full-album';
-import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-cache-async-v5';
+import { createStemPreloader, stemUrl } from './preload-stems.js?v=ios-cache-progress-v6';
 
 import { trackSketches } from './readout-sketches.js?v=readout-idle';
 import { createSailboatFrames } from './sailboat.js';
@@ -750,7 +750,16 @@ async function loadStems(track, signal) {
       if (index >= recorded.length) return;
       const strip = recorded[index];
       try {
-        const data = await stemPreloader.readStem(stemUrl(track, strip), signal, () => {});
+        const data = await stemPreloader.readStem(stemUrl(track, strip), signal, (bytes, retrying, total) => {
+          if (!bytes) {
+            status(`Preparing audio… Downloading ${strip.file}${retrying ? ' (retrying)' : ''}`);
+          } else if (total > 0) {
+            const percent = Math.min(100, Math.round(bytes / total * 100));
+            status(`Preparing audio… ${strip.file} ${percent}%`);
+          } else {
+            status(`Preparing audio… Downloading ${strip.file}`);
+          }
+        });
         signal.throwIfAborted();
         const buffer = await context.decodeAudioData(data);
         signal.throwIfAborted();
