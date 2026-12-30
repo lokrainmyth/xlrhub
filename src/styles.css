@@ -1003,3 +1003,34 @@ main::after {
   justify-items: center;
   text-align: center;
 }
+
+
+/* Mobile-only 1990s dial-up connection indicator. */
+.modem { display: none; }
+@media (pointer: coarse) {
+  .track-readout { position: relative; }
+  .modem:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+    margin-top: 5px;
+    color: #b6cba8;
+    font: 700 8px/1.1 var(--mono);
+    letter-spacing: .035em;
+    opacity: .94;
+  }
+  .modem-scene { display: block; width: min(100%, 190px); height: 39px; overflow: visible; }
+  .modem-box rect { fill: #202b2a; stroke: #b6cba8; stroke-width: 1.4; }
+  .modem-box path { fill: none; stroke: #718b78; stroke-width: 1; }
+  .modem-box circle { fill: #53665b; }
+  .modem-box .modem-led { fill: #e8c879; }
+  .modem-cable { stroke-dasharray: 3 3; animation: modem-data 0.55s linear infinite; }
+  .modem-earth circle { fill: #1c2a2a; stroke: #b6cba8; stroke-width: 1.2; }
+  .modem-earth path { fill: none; stroke: #7e9e89; stroke-width: .8; }
+  .modem-earth { transform-origin: 183px 27px; animation: modem-globe 8s linear infinite; }
+}
+@keyframes modem-data { to { stroke-dashoffset: -12; } }
+@keyframes modem-globe { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .modem-cable, .modem-earth { animation: none !important; }
+}
