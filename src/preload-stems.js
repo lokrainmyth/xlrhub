@@ -1,9 +1,10 @@
-const cacheName = 'dreamer-stems-v1';
+const cacheName = 'dreamer-stems-v2';
 const cacheLifetime = 30 * 24 * 60 * 60 * 1000;
 const playbackCacheWait = 250;
 const cacheOperationTimeout = 1500;
 const cacheWriteTimeout = 30000;
 const transferIdleTimeout = 45000;
+const touchDownloadTimeout = 180000;
 const maxDownloadRetries = 2;
 const isTouchDevice = () => matchMedia('(pointer: coarse)').matches;
 // Keep the in-memory Blob cache modest on touch devices.
@@ -117,11 +118,11 @@ export function createStemPreloader(tracks) {
       const cancel = () => controller.abort(signal.reason);
       signal.addEventListener('abort', cancel, { once: true });
       let timer;
-      const waitForBytes = () => {
+      const waitForBytes = (timeout = transferIdleTimeout) => {
         clearTimeout(timer);
         timer = setTimeout(() => controller.abort(
           new DOMException('No audio data received', 'TimeoutError')
-        ), transferIdleTimeout);
+        ), timeout);
       };
       let reader;
       try {
@@ -139,15 +140,18 @@ export function createStemPreloader(tracks) {
           error.status = response.status;
           throw error;
         }
-        waitForBytes();
         // iOS Safari is more reliable consuming a complete Blob than a streamed
-        // ReadableStream for several large audio files in parallel.
+        // ReadableStream for several large audio files in parallel. Blob reads do
+        // not expose incremental progress, so use a generous total-read deadline
+        // instead of the shorter streaming idle timeout.
         if (isTouchDevice()) {
+          waitForBytes(touchDownloadTimeout);
           const blob = await response.blob();
           controller.signal.throwIfAborted();
-          onProgress(blob.size, false);
+          onProgress(blob.size, false, blob.size);
           return blob;
         }
+        waitForBytes();
         reader = response.body?.getReader();
         if (!reader) {
           const blob = await response.blob();
@@ -157,6 +161,7 @@ export function createStemPreloader(tracks) {
 
         const chunks = [];
         let received = 0;
+        const total = Number(response.headers.get('content-length')) || 0;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -164,7 +169,7 @@ export function createStemPreloader(tracks) {
           chunks.push(value);
           received += value.byteLength;
           waitForBytes();
-          onProgress(received, false);
+          onProgress(received, false, total);
         }
         controller.signal.throwIfAborted();
         return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
